@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Paper Steering</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><g transform='rotate(-14 16 16)'><rect x='3' y='7' width='26' height='18' fill='%23fffdf6' stroke='%2327323f' stroke-width='2'/><path d='M7 16h18' stroke='%23e5432d' stroke-width='3'/></g></svg>" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Road view"></canvas>
+
+    <div id="stats" hidden>
+      <div><strong><b id="place">6</b><small id="ordinal">th</small></strong><span>of 6</span></div>
+      <div><strong id="time">0:00.0</strong><span>race time</span></div>
+      <div><strong id="stars">0</strong><span>stars</span></div>
+      <i><b id="bar"></b></i>
+    </div>
+    <div id="speedo" hidden>
+      <strong id="speed">0</strong><span>km/h</span>
+      <div id="nitro" role="img" aria-label="Nitro charges"><i></i><i></i><i></i><span>nitro</span></div>
+    </div>
+    <p id="note" role="status"></p>
+
+    <figure id="preview" hidden>
+      <div class="mirror">
+        <video id="video" muted playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <figcaption id="reading">Looking for your paper</figcaption>
+    </figure>
+
+    <div id="gauge" hidden aria-hidden="true"><div id="sheet"></div></div>
+    <p id="hint" role="status" hidden></p>
+    <div id="count" hidden></div>
+
+    <main id="card">
+      <h1 id="title">Paper Steering</h1>
+      <p id="text"></p>
+      <ul id="tips">
+        <li>Hold a sheet of paper, or anything flat, with one hand at each end.</li>
+        <li>Tilt it like a steering wheel. The car drives itself forward.</li>
+        <li>Push it towards the camera to use nitro.</li>
+        <li>Collect stars and blue nitro tanks. Dodge the barriers and cones.</li>
+      </ul>
+      <dl id="scores" hidden></dl>
+      <p id="retry" hidden>To race again, hold your paper tilted to the right.</p>
+      <div id="again" hidden><b id="hold"></b></div>
+      <p id="error" role="alert" hidden></p>
+      <div class="buttons">
+        <button id="camera" class="primary">Start with camera</button>
+        <button id="keyboard">Use arrow keys</button>
+      </div>
+      <label>Steering sensitivity <input id="sensitivity" type="range" min="0.6" max="1.8" step="0.1" value="1" /></label>
+      <label>Effects volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
+      <label>Music volume <input id="music" type="range" min="0" max="1" step="0.05" value="0.6" /></label>
+      <p class="fine">Camera video is processed on this computer and never uploaded. Press M to turn sound on or off, N for the next song.</p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
