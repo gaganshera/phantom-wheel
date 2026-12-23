@@ -3,6 +3,11 @@ export interface Point {
   y: number;
 }
 
+/** The middle of a hand. `size` is how wide the hand looks, as a share of the picture's width. */
+export interface Palm extends Point {
+  size?: number;
+}
+
 /** Which cue produced the angle, most precise first. */
 export type Source = 'line' | 'paper' | 'edges' | 'hands';
 
@@ -34,4 +39,4 @@ export type HandsOut = { type: 'ready'; hands: boolean };
 
 /** Messages between the two workers. */
 export type ToHands = { picture: Picture; time: number };
-export type FromHands = { palms: Point[]; time: number } | { idle: true };
+export type FromHands = { palms: Palm[]; time: number } | { idle: true };

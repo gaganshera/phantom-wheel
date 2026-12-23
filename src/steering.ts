@@ -1,5 +1,3 @@
-import type { Source } from './vision/types';
-
 const DEG = Math.PI / 180;
 
 export const TUNING = {
@@ -73,16 +71,15 @@ export function tiltToSteer(tilt: number, sensitivity = 1): number {
 
 export class Steering {
   sensitivity = 1;
-  private neutral: Partial<Record<Source, number>> = {};
-  private fallbackNeutral = 0;
+  private neutral = 0;
   private filter = new OneEuro();
   private tilt = 0;
   private seenAt = -Infinity;
-  private samples: { tilt: number; source: Source; time: number }[] = [];
+  private samples: { tilt: number; time: number }[] = [];
 
-  observe(tilt: number, source: Source, time: number) {
+  observe(tilt: number, time: number) {
     if (time <= this.seenAt) return;
-    this.tilt = this.filter.next(tilt - (this.neutral[source] ?? this.fallbackNeutral), time);
+    this.tilt = this.filter.next(tilt - this.neutral, time);
     this.seenAt = time;
   }
 
@@ -113,22 +110,16 @@ export class Steering {
   }
 
   /** Feed raw tilts until it returns 1. Restarts whenever the paper moves too much. */
-  calibrate(tilt: number, source: Source, time: number): number {
+  calibrate(tilt: number, time: number): number {
     const last = this.samples.at(-1);
     if (last && time - last.time > 1000) this.samples = [];
-    this.samples.push({ tilt, source, time });
+    this.samples.push({ tilt, time });
     const middle = median(this.samples.map((s) => s.tilt));
-    if (Math.abs(tilt - middle) > TUNING.steady) this.samples = [{ tilt, source, time }];
+    if (Math.abs(tilt - middle) > TUNING.steady) this.samples = [{ tilt, time }];
 
     const progress = Math.min(1, (time - this.samples[0].time) / TUNING.calibrationMs);
     if (progress === 1) {
-      // Hands rarely sit level with the sheet, so each cue gets its own centre.
-      this.neutral = {};
-      for (const cue of ['line', 'paper', 'edges', 'hands'] as const) {
-        const own = this.samples.filter((s) => s.source === cue).map((s) => s.tilt);
-        if (own.length >= 5) this.neutral[cue] = median(own);
-      }
-      this.fallbackNeutral = median(this.samples.map((s) => s.tilt));
+      this.neutral = median(this.samples.map((s) => s.tilt));
       this.filter.reset();
       this.tilt = 0;
     }

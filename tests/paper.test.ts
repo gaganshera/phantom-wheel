@@ -31,7 +31,7 @@ function once(frame: Frame, hands: Point[]) {
   return tracker.update(frame, 0);
 }
 
-describe('paper tracking', () => {
+describe('paper tracking', { timeout: 30_000 }, () => {
   it.each(angles)('reads the drawn line at %i°', (angle) => {
     const result = sweep({ angle })!;
     expect(result.source).toBe('line');
@@ -173,6 +173,18 @@ describe('paper tracking', () => {
       expect(result, `frame ${i}`).not.toBeNull();
       expect(Math.abs(result!.tilt / DEG + angleAt(ms)), `${result!.source}, frame ${i}`).toBeLessThan(6);
     }
+  });
+
+  it('keeps up when the paper is snapped from side to side faster than the camera can follow', () => {
+    const tracker = new ObjectTracker();
+    let angle = 0, missed = 0;
+    for (let i = 0; i < 90; i++) {
+      angle += ((i < 12 ? 0 : Math.floor(i / 12) % 2 ? 35 : -30) - angle) * 0.4;
+      const result = tracker.update(draw({ angle, line: false, ruled: true, fists: true, soft: true }), i * 33);
+      if (!result) missed++;
+      else expect(Math.abs(result.tilt / DEG + angle), `frame ${i}`).toBeLessThan(6);
+    }
+    expect(missed).toBeLessThan(3);
   });
 
   it('does not take a pale face for paper', () => {

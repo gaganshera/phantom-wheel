@@ -132,11 +132,11 @@ function onReading({ time, tracking, hands, lag }: Reading) {
   if (tracking) {
     if (visibleSince === null) visibleSince = time;
     if (phase === 'calibrate') {
-      const progress = steering.calibrate(tracking.tilt, tracking.source, time);
+      const progress = steering.calibrate(tracking.tilt, time);
       ui.hint.textContent = `Hold it straight: ${Math.ceil((1 - progress) * TUNING.calibrationMs / 1000)}`;
       if (progress === 1) setPhase('countdown');
     }
-    steering.observe(tracking.tilt, tracking.source, time);
+    steering.observe(tracking.tilt, time);
     if (push.update(tracking.closeness, time) && phase === 'drive') useNitro();
   } else if (steering.missingFor(time) > TUNING.holdMs) {
     visibleSince = null;

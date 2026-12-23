@@ -40,9 +40,12 @@ async function start({ tracker, wasmPath, modelUrl }: HandsIn) {
   tracker.onmessage = ({ data: { picture, time } }: MessageEvent<ToHands>) => {
     try {
       lastTime = Math.max(lastTime + 1, Math.round(time));
+      const tall = 'displayWidth' in picture ? picture.displayHeight / picture.displayWidth : picture.height / picture.width;
       const palms = model.detectForVideo(picture, lastTime).landmarks.map((hand) => ({
         x: PALM.reduce((sum, i) => sum + hand[i].x, 0) / PALM.length,
         y: PALM.reduce((sum, i) => sum + hand[i].y, 0) / PALM.length,
+        // Length or width of the palm, whichever is facing the camera.
+        size: Math.max(...[[0, 9], [5, 17]].map(([a, b]) => Math.hypot(hand[a].x - hand[b].x, (hand[a].y - hand[b].y) * tall))),
       }));
       reply({ palms, time });
     } catch (error) {
