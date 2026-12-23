@@ -1,14 +1,13 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { createRival } from './carModel';
-import { RACE, type Item, type ItemKind, type Race } from './race';
+import { GRID, RACE, RIVALS, type Item, type ItemKind, type Race } from './race';
 import { heightAt, ROAD_HALF_WIDTH } from './road';
 import { banner, checks, stripes } from './textures';
 
 type Place = (s: number, offset: number) => { x: number; y: number; z: number; heading: number };
 
-/** Blue, amber, green, silver and graphite. */
-const PAINTS = [0x0b3fa8, 0xe08a00, 0x0d6b48, 0xc9c6bd, 0x2a2c34];
 const MOST = 48; // of each kind on screen
 const VIEW = 330;
 /** Seconds a knocked-over object stays in the air. */
@@ -21,12 +20,13 @@ export class RaceView {
   readonly group = new THREE.Group();
   private readonly looks: Record<ItemKind, Look>;
   private readonly rivals: THREE.Group[];
+  private readonly lamps: THREE.MeshStandardMaterial[] = [];
   private readonly place: Place;
   private readonly dummy = new THREE.Object3D();
 
   constructor(place: Place, reflections: THREE.Texture) {
     this.place = place;
-    this.rivals = PAINTS.map((paint) => createRival(paint, reflections));
+    this.rivals = RIVALS.map(({ paint }) => createRival(paint, reflections));
     const metal = (color: number, glow = 0) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, metalness: 0.55, roughness: 0.28 });
     const matt = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.65 });
 
@@ -65,7 +65,7 @@ export class RaceView {
         [new THREE.SphereGeometry(0.11, 16, 12).translate(0.86, 1.28, 0.03), lamp],
       ]),
     };
-    this.group.add(...this.rivals, this.gate(9, 'START'), this.gate(RACE.length, 'FINISH'));
+    this.group.add(...this.rivals, this.startGate(), this.gate(RACE.length, 'FINISH'), this.slots());
     this.group.visible = false;
   }
 
@@ -79,6 +79,51 @@ export class RaceView {
         return { mesh };
       }),
     };
+  }
+
+  /** Lights up this many red lamps on the start gate, or all of them green. */
+  startLights(lit: number, go: boolean) {
+    this.lamps.forEach((lamp, i) => {
+      lamp.emissive.set(go ? 0x19ff5a : 0xff1c08);
+      lamp.emissiveIntensity = go || i < lit ? 5 : 0.04;
+    });
+  }
+
+  private startGate() {
+    const gate = this.gate(RACE.startLine, 'START');
+    const box = new THREE.Mesh(new RoundedBoxGeometry(3.1, 1.02, 0.4, 3, 0.12), new THREE.MeshStandardMaterial({ color: 0x14161b, metalness: 0.4, roughness: 0.5 }));
+    box.position.set(0, 4.5, 0.1);
+    box.castShadow = true;
+    gate.add(box);
+    for (const x of [-0.95, 0, 0.95]) {
+      const lamp = new THREE.MeshStandardMaterial({ color: 0x260806, roughness: 0.35 });
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 32).rotateX(Math.PI / 2), lamp);
+      mesh.position.set(x, 4.5, 0.32);
+      gate.add(mesh);
+      this.lamps.push(lamp);
+    }
+    this.startLights(0, false);
+    return gate;
+  }
+
+  /** The painted box each car waits in. */
+  private slots() {
+    const bar = (w: number, l: number, x: number, z: number) => new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2).translate(x, 0, z);
+    const mesh = new THREE.InstancedMesh(
+      mergeGeometries([bar(2.9, 0.16, 0, 0), bar(0.16, 1.5, -1.37, 0.75), bar(0.16, 1.5, 1.37, 0.75)]),
+      new THREE.MeshStandardMaterial({ color: 0xe9e5da, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), GRID.length,
+    );
+    GRID.forEach(({ s, offset }, i) => {
+      const p = this.place(s + 2.75, offset);
+      this.dummy.position.set(p.x, p.y + 0.045, p.z);
+      this.dummy.rotation.set(slope(s + 2.75), -p.heading, 0, 'YXZ');
+      this.dummy.updateMatrix();
+      mesh.setMatrixAt(i, this.dummy.matrix);
+    });
+    this.dummy.rotation.order = 'XYZ';
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    return mesh;
   }
 
   private gate(s: number, text: string) {

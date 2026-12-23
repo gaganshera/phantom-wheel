@@ -1,13 +1,30 @@
-import { CAR, type Car } from './car';
+import { CAR, Car } from './car';
 import { randomFrom } from './noise';
 
 export const RACE = {
   length: 2900,
+  /** The start line, just ahead of the first car on the grid. */
+  startLine: 48,
   lanes: [-3, 0, 3],
   startCharges: 1,
   maxCharges: 3,
   boostSeconds: 2,
 };
+
+/** The other racers, from last to first on the grid. */
+export const RIVALS = [
+  { name: 'Indigo', paint: 0x0b3fa8, pace: 36 }, { name: 'Saffron', paint: 0xe08a00, pace: 37.2 }, { name: 'Juniper', paint: 0x0d6b48, pace: 38.3 },
+  { name: 'Pearl', paint: 0xc9c6bd, pace: 39.2 }, { name: 'Graphite', paint: 0x2a2c34, pace: 39.8 },
+];
+
+/** Where each car waits for the start. The player has the last place. */
+export const GRID = [{ s: 0, offset: 2.4 }, ...RIVALS.map((_, i) => ({ s: 10 + i * 8, offset: i % 2 ? 2.4 : -2.4 }))];
+
+export function carOnGrid(): Car {
+  const car = new Car();
+  car.offset = GRID[0].offset;
+  return car;
+}
 
 export type ItemKind = 'star' | 'nitro' | 'cone' | 'barrier';
 export interface Item {
@@ -25,7 +42,11 @@ export interface Rival {
   speed: number;
   pace: number;
   lane: number;
+  /** Race time at the finish line. */
+  finishedAt: number | null;
 }
+
+export interface Result { name: string; paint: number | null; time: number }
 
 export type RaceEvent = ItemKind | 'bump' | 'boost' | 'finish';
 
@@ -68,18 +89,21 @@ export class Race {
   hits = 0;
   charges = RACE.startCharges;
   finished = false;
+  /** Everyone in finishing order, once the player is home. The player is the one without a paint. */
+  results: Result[] = [];
   readonly items: Item[];
   readonly rivals: Rival[];
   private bumpedAt = -Infinity;
 
   constructor(seed: number) {
     this.items = layCourse(seed);
-    this.rivals = [36, 37.2, 38.3, 39.2, 39.8].map((pace, i) => ({
-      s: 10 + i * 8, offset: i % 2 ? 2.4 : -2.4, angle: 0, speed: 0, pace, lane: i % 2 ? 2 : 0,
+    this.rivals = RIVALS.map(({ pace }, i) => ({
+      ...GRID[i + 1], angle: 0, speed: 0, pace, lane: i % 2 ? 2 : 0, finishedAt: null,
     }));
   }
 
   place(car: Car) {
+    if (this.finished) return 1 + this.results.findIndex((result) => result.paint === null);
     return 1 + this.rivals.filter((rival) => rival.s > car.s).length;
   }
 
@@ -97,6 +121,9 @@ export class Race {
     if (!this.finished) this.time += dt;
     for (const rival of this.rivals) this.drive(rival, car, dt);
     if (this.finished) return events;
+    for (const rival of this.rivals) {
+      if (rival.s >= RACE.length) rival.finishedAt ??= this.time - (rival.s - RACE.length) / Math.max(1, rival.speed);
+    }
 
     for (const item of this.items) {
       const [along, across] = TOUCH[item.kind];
@@ -113,10 +140,21 @@ export class Race {
     }
     for (const rival of this.rivals) if (this.touch(rival, car)) events.push('bump');
     if (car.s >= RACE.length) {
+      this.time -= (car.s - RACE.length) / Math.max(1, car.speed);
+      this.results = this.rank();
       this.finished = true;
       events.push('finish');
     }
     return events;
+  }
+
+  /** Finishing order. Anyone still on the road gets the time they are heading for. */
+  private rank(): Result[] {
+    const rivals = this.rivals.map((rival, i) => ({
+      name: RIVALS[i].name, paint: RIVALS[i].paint as number | null,
+      time: rival.finishedAt ?? this.time + (RACE.length - rival.s) / rival.pace,
+    }));
+    return [{ name: 'You', paint: null, time: this.time }, ...rivals].sort((a, b) => a.time - b.time);
   }
 
   private blockedAhead(rival: Rival, lane: number) {
@@ -139,7 +177,10 @@ export class Race {
     const ahead = this.rivals.find((other) => other !== rival && other.s > rival.s && other.s < rival.s + 8
       && Math.abs(other.offset - rival.offset) < 1.8);
     if (ahead) target = Math.min(target, ahead.speed * 0.95);
-    rival.speed += Math.max(-16 * dt, Math.min(9.6 * dt, target - rival.speed));
+    // After the finish, everyone behind the player slows down and follows.
+    const home = this.finished && rival.s < car.s;
+    if (home) target = Math.min(target, Math.max(0, car.speed + (car.s - rival.s - 10) * 0.7));
+    rival.speed += Math.max((home ? -40 : -16) * dt, Math.min(9.6 * dt, target - rival.speed));
 
     const want = RACE.lanes[rival.lane] - rival.offset;
     const sideways = Math.max(-3.2, Math.min(3.2, want * 1.6)) * Math.min(1, rival.speed / 10);

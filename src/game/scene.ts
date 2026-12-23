@@ -6,7 +6,9 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CAR, type Car } from './car';
 import { CarModel } from './carModel';
-import { clearance, Coast } from './coast';
+import { Coast } from './coast';
+import { Confetti } from './confetti';
+import { Director, type View } from './director';
 import type { Race } from './race';
 import { RaceView } from './raceView';
 import { wind } from './plants';
@@ -76,13 +78,14 @@ export class Scene {
   private readonly flames: THREE.Group[] = [];
   private readonly glow: THREE.Mesh;
   private readonly effects = new Effects();
+  private readonly confetti = new Confetti();
+  private readonly director = new Director(this.camera, (s, offset) => this.place(s, offset));
   private shaking = 0;
   private lastSpeed = 0;
   /** Smoothed gain in speed, m/s². Below 0 is slowing. */
   private push = 0;
   private lastAt: Motion['at'] = { x: 0, y: 0, z: 0, heading: 0 };
   private roll = 0;
-  private cameraOffset = 0;
   private readonly sharpness = new Sharpness();
   private time = 0;
 
@@ -132,7 +135,7 @@ export class Scene {
     );
     this.glow.position.set(0, 0.05, 2.9);
     this.model.car.add(this.glow);
-    this.scene.add(this.effects.group);
+    this.scene.add(this.effects.group, this.confetti.mesh);
 
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
     this.composer.addPass(new ScenePass(this.scene, this.camera));
@@ -161,6 +164,21 @@ export class Scene {
     return { x: p.x + Math.cos(p.heading) * offset, y: p.y, z: p.z + Math.sin(p.heading) * offset, heading: p.heading };
   }
 
+  /** Moves the camera to a view over some seconds. With none it cuts, ready for a new scene. */
+  look(view: View, seconds = 0) {
+    this.director.look(view, seconds);
+    if (!seconds) this.confetti.clear();
+  }
+
+  /** Lamps on the start gate: how many are red, or all green. */
+  startLights(lit: number, go = false) {
+    this.raceView.startLights(lit, go);
+  }
+
+  celebrate() {
+    this.confetti.throw(4);
+  }
+
   /** Shows a collision: jolts the camera and throws sparks. `side` is -1 left, 1 right, 0 straight ahead. */
   hit(kind: 'barrier' | 'cone' | 'bump', car: Car, side = 0) {
     if (kind !== 'cone' || car.boost <= 0) this.shaking = Math.max(this.shaking, { barrier: 1, cone: 0.45, bump: 0.35 }[kind]);
@@ -187,9 +205,10 @@ export class Scene {
     this.model.sprung.rotation.x = Math.max(-0.02, Math.min(0.022, this.push * 0.0011));
   }
 
-  /** `showcase` circles the car for the menus; otherwise the camera follows behind it. */
-  render(car: Car, steer: number, dt: number, showcase = false, race: Race | null = null) {
-    if (this.sharpness.update(dt)) this.resize();
+  /** `dt` is game time, which slows down at the finish and stops in a pause; `real` is time on the clock. */
+  render(car: Car, steer: number, dt: number, race: Race | null = null, real = dt) {
+    if (this.sharpness.update(real)) this.resize();
+    const showcase = !this.director.chasing;
     this.time += dt;
     wind.value = this.sea.time.value = this.time;
     this.coast.update(car.s);
@@ -214,26 +233,13 @@ export class Scene {
     this.glow.visible = car.boost > 0;
     (this.glow.material as THREE.MeshBasicMaterial).opacity = Math.min(1, car.boost * 2) * (0.75 + 0.25 * Math.sin(this.time * 61));
 
-    this.cameraOffset += (car.offset * 0.88 - this.cameraOffset) * Math.min(1, dt * 5);
-    if (showcase) {
-      const turn = at.heading + 0.62 + Math.sin(this.time * 0.12) * 0.35;
-      this.camera.position.set(at.x + Math.sin(turn) * 6.6, at.y + 1.55, at.z - Math.cos(turn) * 6.6);
-      this.camera.lookAt(at.x + Math.cos(turn) * 1.5, at.y + 0.85, at.z + Math.sin(turn) * 1.5);
-    } else {
-      const eye = this.place(car.s - 6.9, this.cameraOffset), look = this.place(car.s + 12, this.cameraOffset * 0.9);
-      const ground = Math.max(clearance(this.cameraOffset, car.s - 6.9), at.y - 0.4);
-      this.camera.position.set(eye.x, ground + 2.35, eye.z);
-      this.camera.lookAt(look.x, look.y + 1.0, look.z);
-      this.camera.rotateZ(-this.roll * 0.35);
-    }
+    this.confetti.update(at, dt);
+    this.director.update(car, at, this.roll, real, this.time);
     if (this.shaking > 0.01 && !showcase) {
       this.camera.position.x += Math.sin(this.time * 71) * this.shaking * 0.22;
       this.camera.position.y += Math.sin(this.time * 93) * this.shaking * 0.16;
       this.shaking *= Math.exp(-dt * 6);
     }
-    const fov = showcase ? 42 : 54 + (car.speed / CAR.topSpeed) * 11 + (car.boost > 0 ? 6 : 0);
-    this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 3);
-    this.camera.updateProjectionMatrix();
 
     // Scenery that never gets closer.
     const eye = this.camera.position;

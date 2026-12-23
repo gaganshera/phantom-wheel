@@ -8,7 +8,7 @@ npm install
 npm run dev
 ```
 
-Open the address it prints, choose **Start with camera**, and hold up a sheet of paper, or anything
+Open the address it prints, choose **Race with camera**, and hold up a sheet of paper, or anything
 flat, with one hand at each end. A thick dark line across the middle makes tracking stronger.
 
 | Move | With paper | With keys |
@@ -17,9 +17,10 @@ flat, with one hand at each end. A thick dark line across the middle makes track
 | Nitro | Push it quickly towards the camera | Space or up arrow |
 | Sound on or off | | M |
 | Next song | | N |
-| Race again | Hold it tilted right on the results screen | Choose a start button |
+| Pause | Lower it out of view | Esc |
+| Race again | Hold it tilted right on the results screen | Enter |
 
-Press Esc to return to the menu. Your best score and time are kept in the browser.
+In the menus, use the mouse, or the arrow keys and Enter. Your best score and time are kept in the browser.
 
 The hand model is downloaded from Google the first time. Without it the game still tracks the paper.
 Camera video stays on the computer.
@@ -42,12 +43,16 @@ Each frame uses the best cue available, in this order:
 | `src/vision/trackerWorker.ts` | Follows the object on every camera frame |
 | `src/vision/handsWorker.ts` | Finds the hands separately, so it never delays steering |
 | `src/steering.ts` | Calibration, smoothing, lost-paper handling. Feel settings are in `TUNING` |
+| `src/main.ts` | Runs the game from menu to start lights, race, finish and results |
+| `src/menus.ts` | Menu screens, results table and best scores |
 | `src/game/car.ts` | Driving model. Speed and grip settings are in `CAR` |
-| `src/game/race.ts` | Rules: course layout, rivals, hits, nitro and points. Settings are in `RACE` and `POINTS` |
-| `src/game/raceView.ts` | Draws rivals, obstacles, pickups and the start and finish |
+| `src/game/race.ts` | Rules: grid, course layout, rivals, finishing order, hits, nitro and points. Settings are in `RACE` and `POINTS` |
+| `src/game/raceView.ts` | Draws rivals, obstacles, pickups, the grid, start lights and the finish |
 | `src/game/sound.ts` | Engine, gears, passing cars, effects and music. Loudness of each is in `LEVELS`, songs in `SONGS` |
 | `public/sounds/CREDITS.md` | Where every recording and song came from. All are CC0, free for any use |
-| `src/game/scene.ts` | Camera and light |
+| `src/game/scene.ts` | Puts the picture together: light, car and final effects |
+| `src/game/director.ts` | Where the camera is, and how it swings between views |
+| `src/game/confetti.ts` | Paper confetti for the top three |
 | `src/game/effects.ts` | Smoke, dust, sparks, tyre marks and rushing air |
 | `src/game/sharpness.ts` | Lowers the picture's sharpness on slow computers and raises it again when it can |
 | `src/game/coast.ts` | Generates the coast, plants and roadside as you drive |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CAR, Car } from '../src/game/car';
-import { autopilot, finalScore, layCourse, Race, RACE, type RaceEvent } from '../src/game/race';
+import { autopilot, carOnGrid, finalScore, GRID, layCourse, Race, RACE, type RaceEvent } from '../src/game/race';
 import { curvatureAt } from '../src/game/road';
 import { PushDetector } from '../src/steering';
 import { ObjectTracker } from '../src/vision/fuse';
@@ -10,7 +10,7 @@ type Driver = (car: Car, race: Race) => number;
 
 /** Runs a whole race with steering that arrives `delay` seconds late. */
 function run(seed: number, driver: Driver, { delay = 0.25, nitro = true } = {}) {
-  const car = new Car(), race = new Race(seed), dt = 1 / 60;
+  const car = carOnGrid(), race = new Race(seed), dt = 1 / 60;
   const queue: number[] = Array(Math.round(delay / dt)).fill(0);
   const events: RaceEvent[] = [];
   let place = 0;
@@ -21,7 +21,7 @@ function run(seed: number, driver: Driver, { delay = 0.25, nitro = true } = {}) 
     events.push(...race.update(car, dt));
     place = race.place(car);
   }
-  return { place, time: race.time, hits: race.hits, stars: race.stars, finished: race.finished, events };
+  return { car, race, place, time: race.time, hits: race.hits, stars: race.stars, finished: race.finished, events };
 }
 const careful: Driver = (car, race) => autopilot(car, race, curvatureAt);
 /** Stays on the road but looks at nothing else. */
@@ -115,6 +115,45 @@ describe('race', () => {
     expect(brief.lost).toBeLessThan(4);
     expect(long.slowest).toBeGreaterThan(CAR.topSpeed * 0.7);
     expect(long.lost).toBeGreaterThan(50);
+  });
+
+  it('lines everyone up behind the start line without touching', () => {
+    for (const { s } of GRID) expect(s + 2.75).toBeLessThan(RACE.startLine - 1.2);
+    for (const a of GRID) for (const b of GRID) if (a !== b) expect(Math.abs(a.s - b.s) > 5 || Math.abs(a.offset - b.offset) > 2.2).toBe(true);
+    const race = new Race(1);
+    expect(race.place(carOnGrid())).toBe(6);
+    expect(race.update(carOnGrid(), 0)).toEqual([]);
+  });
+
+  it('ranks all six cars in the order they come home', () => {
+    for (const seed of SEEDS) for (const driver of [careful, careless]) {
+      const { car, race, place } = run(seed, driver);
+      const times = race.results.map((result) => result.time);
+      expect(times).toHaveLength(6);
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      expect(race.results[place - 1]).toMatchObject({ paint: null, time: race.time });
+      // The table must not change as the others drive on.
+      const before = structuredClone(race.results);
+      for (let i = 0; i < 300; i++) { car.update(autopilot(car, null, curvatureAt), 0.6, 1 / 60); race.update(car, 1 / 60); }
+      expect(race.results).toEqual(before);
+      expect(race.place(car)).toBe(place);
+    }
+  });
+
+  it('has rivals follow the slowing car after the finish instead of driving through it', () => {
+    let closest = Infinity, followed = 0;
+    for (const seed of SEEDS) {
+      const { car, race } = run(seed, careful), behind = race.rivals.filter((rival) => rival.s < car.s - 4.3);
+      for (let i = 0; i < 600; i++) {
+        car.update(autopilot(car, null, curvatureAt), 0.6, 1 / 60);
+        race.update(car, 1 / 60);
+        for (const rival of race.rivals) if (Math.abs(rival.s - car.s) < 4) closest = Math.min(closest, Math.abs(rival.offset - car.offset));
+      }
+      for (const rival of behind) expect(rival.s).toBeLessThan(car.s - 4.3);
+      followed += behind.length;
+    }
+    expect(followed).toBeGreaterThan(10);
+    expect(closest).toBeGreaterThan(1.8);
   });
 
   it('ends at the finish line', () => {
