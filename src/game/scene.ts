@@ -5,20 +5,19 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CAR, type Car } from './car';
-import { createCar } from './carModel';
+import { CarModel } from './carModel';
 import { clearance, Coast } from './coast';
 import type { Race } from './race';
 import { RaceView } from './raceView';
 import { wind } from './plants';
 import { heightAt, Road } from './road';
 import { createMountains, createSea, createSky, installHaze, SUN } from './sky';
+import { Effects, type Motion } from './effects';
+import { Sharpness } from './sharpness';
 import { softDot } from './textures';
 
-const DUST = 48;
 /** Most pixels to draw per frame. Beyond this, extra sharpness costs more than it shows. */
 const MAX_PIXELS = 3.1e6;
-/** The hand and object tracking needs the graphics chip too, so leave it room. */
-const FRAME_BUDGET = 0.0195;
 
 /** Draws the 3D scene with smooth edges, then passes on a plain picture for the cheap effects. */
 class ScenePass extends Pass {
@@ -72,17 +71,19 @@ export class Scene {
   private readonly mountains: THREE.Group;
   private readonly sea: ReturnType<typeof createSea>;
   private readonly sun = new THREE.DirectionalLight(0xffb877, 5.4);
-  private readonly model = createCar();
+  private readonly model: CarModel;
   private readonly raceView: RaceView;
-  private readonly flames: THREE.Mesh[] = [];
-  private readonly dust: THREE.Sprite[] = [];
+  private readonly flames: THREE.Group[] = [];
+  private readonly glow: THREE.Mesh;
+  private readonly effects = new Effects();
   private shaking = 0;
-  private nextDust = 0;
+  private lastSpeed = 0;
+  /** Smoothed gain in speed, m/s². Below 0 is slowing. */
+  private push = 0;
+  private lastAt: Motion['at'] = { x: 0, y: 0, z: 0, heading: 0 };
   private roll = 0;
   private cameraOffset = 0;
-  private quality = 1;
-  private pace = 1 / 60;
-  private sinceChange = 0;
+  private readonly sharpness = new Sharpness();
   private time = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -100,6 +101,10 @@ export class Scene {
     skyOnly.add(this.sky);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(skyOnly, 0.01, 0.1, 1000).texture;
+    // Cars also reflect the dark road below them and the trees along the horizon, which gives the paint its shape.
+    skyOnly.add(...surroundings());
+    const reflections = pmrem.fromScene(skyOnly, 0.004, 0.1, 1000).texture;
+    this.model = new CarModel(0xb00d05, reflections);
     pmrem.dispose();
 
     this.sun.castShadow = true;
@@ -111,23 +116,23 @@ export class Scene {
     this.coast = new Coast(this.road);
     this.scene.add(this.sky, this.mountains, this.sea.mesh, this.coast.group, this.model.car,
       new THREE.HemisphereLight(0xc4c8e0, 0x8a6a42, 1.45), this.sun, this.sun.target);
-    this.raceView = new RaceView((s, offset) => this.place(s, offset));
+    this.raceView = new RaceView((s, offset) => this.place(s, offset), reflections);
     this.scene.add(this.raceView.group);
     for (const side of [-1, 1]) {
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(0.12, 1.5, 16, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.75),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 3.2, 9), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
-      );
-      flame.position.set(side * 0.43, 0.42, 2.24);
+      const flame = new THREE.Group();
+      flame.add(flameLayer(0.13, 1.9, new THREE.Color(0.35, 1.5, 7)), flameLayer(0.07, 1.0, new THREE.Color(5, 8, 14)));
+      flame.position.set(side * 0.3, 0.6, 2.16);
       this.model.sprung.add(flame);
       this.flames.push(flame);
     }
-    const dot = softDot();
-    for (let i = 0; i < DUST; i++) {
-      const puff = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, color: 0xc7a679, transparent: true, opacity: 0, depthWrite: false }));
-      this.dust.push(puff);
-      this.scene.add(puff);
-    }
+    // Blue light thrown on the road by the flames.
+    this.glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 3.4).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: softDot(), color: new THREE.Color(0.03, 0.12, 0.42), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+    );
+    this.glow.position.set(0, 0.05, 2.9);
+    this.model.car.add(this.glow);
+    this.scene.add(this.effects.group);
 
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
     this.composer.addPass(new ScenePass(this.scene, this.camera));
@@ -142,7 +147,7 @@ export class Scene {
   }
 
   private resize() {
-    const ratio = Math.min(devicePixelRatio, Math.sqrt(MAX_PIXELS / (innerWidth * innerHeight))) * this.quality;
+    const ratio = Math.min(devicePixelRatio, Math.sqrt(MAX_PIXELS / (innerWidth * innerHeight))) * this.sharpness.value;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.composer.setPixelRatio(ratio);
@@ -151,57 +156,46 @@ export class Scene {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Lowers the resolution a step if the computer cannot keep up. */
-  private keepUp(dt: number) {
-    this.pace += (dt - this.pace) * 0.02;
-    this.sinceChange += dt;
-    if (this.pace > FRAME_BUDGET && this.sinceChange > 2.5 && this.quality > 0.55) {
-      this.quality *= 0.85;
-      this.sinceChange = 0;
-      this.resize();
-    }
-  }
-
   private place(s: number, offset: number) {
     const p = this.road.at(s);
     return { x: p.x + Math.cos(p.heading) * offset, y: p.y, z: p.z + Math.sin(p.heading) * offset, heading: p.heading };
   }
 
-  private kickUpDust(car: Car, at: { x: number; y: number; z: number; heading: number }, dt: number) {
-    if (!car.onRoad && car.speed > 4) {
-      this.nextDust -= dt;
-      if (this.nextDust <= 0) {
-        this.nextDust = 0.035;
-        const puff = this.dust.reduce((a, b) => (b.material.opacity < a.material.opacity ? b : a));
-        const side = Math.random() < 0.5 ? -0.85 : 0.85, back = 1.5;
-        const c = Math.cos(at.heading), s = Math.sin(at.heading);
-        puff.position.set(at.x + c * side - s * back, at.y + 0.2, at.z + s * side + c * back);
-        puff.scale.setScalar(0.5);
-        puff.material.opacity = 0.42;
-      }
-    }
-    for (const puff of this.dust) {
-      if (puff.material.opacity <= 0) continue;
-      puff.material.opacity = Math.max(0, puff.material.opacity - dt * 0.42);
-      puff.scale.addScalar(dt * 2.6);
-      puff.position.y += dt * 0.7;
-    }
+  /** Shows a collision: jolts the camera and throws sparks. `side` is -1 left, 1 right, 0 straight ahead. */
+  hit(kind: 'barrier' | 'cone' | 'bump', car: Car, side = 0) {
+    if (kind !== 'cone' || car.boost <= 0) this.shaking = Math.max(this.shaking, { barrier: 1, cone: 0.45, bump: 0.35 }[kind]);
+    this.effects.hit(kind, this.lastAt, car.speed, side);
   }
 
-  /** Jolts the camera after a crash. */
-  shake(strength: number) {
-    this.shaking = Math.max(this.shaking, strength);
+  private showEffects(car: Car, steer: number, at: Motion['at'], race: Race | null, dt: number, showcase: boolean) {
+    const gain = dt > 0 ? (car.speed - this.lastSpeed) / dt : 0;
+    this.lastSpeed = car.speed;
+    this.push += (Math.max(-30, Math.min(30, gain)) - this.push) * Math.min(1, dt * 10);
+    this.lastAt = { ...at, heading: at.heading + car.angle };
+    const start = race && race.time < 1.5 && !showcase ? 1 - race.time / 1.5 : 0;
+    this.effects.update({
+      at: this.lastAt, speed: car.speed, onRoad: car.onRoad, boosting: car.boost > 0,
+      sliding: showcase || !car.onRoad ? 0 : Math.max(0, Math.abs(steer) - 0.6) / 0.4 * Math.min(1, car.speed / 25),
+      launching: car.speed > 0.5 ? start : 0,
+      scraping: car.offset <= -CAR.railLimit + 0.03,
+    }, dt);
+    if (start > 0 && race) for (const rival of race.rivals) {
+      if (rival.speed > 0.5 && Math.random() < dt * 30) this.effects.smoke(this.place(rival.s, rival.offset), start, rival.speed);
+    }
+    this.model.brake(!showcase && this.push < -4, dt);
+    // Leans back when pulling away and dips when slowing.
+    this.model.sprung.rotation.x = Math.max(-0.02, Math.min(0.022, this.push * 0.0011));
   }
 
   /** `showcase` circles the car for the menus; otherwise the camera follows behind it. */
   render(car: Car, steer: number, dt: number, showcase = false, race: Race | null = null) {
-    this.keepUp(dt);
+    if (this.sharpness.update(dt)) this.resize();
     this.time += dt;
     wind.value = this.sea.time.value = this.time;
     this.coast.update(car.s);
     this.raceView.update(race, car.s, this.time);
 
-    const { car: model, sprung, spinning, steering } = this.model;
+    const { car: model, sprung } = this.model;
     const at = this.place(car.s, car.offset);
     model.position.set(at.x, at.y + 0.03, at.z);
     const slope = Math.atan((heightAt(car.s + 1.4) - heightAt(car.s - 1.4)) / 2.8);
@@ -209,14 +203,16 @@ export class Scene {
     this.roll += (steer * 0.055 * Math.min(1, car.speed / 12) - this.roll) * Math.min(1, dt * 8);
     sprung.rotation.z = this.roll;
     sprung.position.y = car.onRoad ? Math.sin(car.s * 0.9) * 0.004 : Math.sin(car.s * 2.4) * 0.03;
-    for (const wheel of steering) wheel.rotation.y = -steer * 0.42;
-    for (const [i, wheel] of spinning.entries()) wheel.rotation.y += (i % 2 ? -1 : 1) * (car.speed * dt) / 0.35;
-    this.kickUpDust(car, at, dt);
+    this.model.steer(-steer * 0.42);
+    this.model.roll(car.speed * dt);
+    this.showEffects(car, steer, at, race, dt, showcase);
     for (const [i, flame] of this.flames.entries()) {
       flame.visible = car.boost > 0;
       const flicker = 0.8 + 0.25 * Math.sin(this.time * 70 + i * 2);
       flame.scale.set(flicker, flicker, Math.min(1, car.boost * 2.5) * (0.85 + 0.3 * Math.sin(this.time * 53 + i)));
     }
+    this.glow.visible = car.boost > 0;
+    (this.glow.material as THREE.MeshBasicMaterial).opacity = Math.min(1, car.boost * 2) * (0.75 + 0.25 * Math.sin(this.time * 61));
 
     this.cameraOffset += (car.offset * 0.88 - this.cameraOffset) * Math.min(1, dt * 5);
     if (showcase) {
@@ -250,4 +246,33 @@ export class Scene {
     this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 130);
     this.composer.render(dt);
   }
+}
+
+/** One layer of an exhaust flame: a tapering tube that fades towards its tip. */
+function flameLayer(radius: number, length: number, color: THREE.Color) {
+  const geometry = new THREE.CylinderGeometry(radius * 0.12, radius, length, 16, 8, true).rotateX(Math.PI / 2).translate(0, 0, length / 2);
+  const { position } = geometry.attributes, tint = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const along = position.getZ(i) / length, left = (1 - along) ** 1.6;
+    tint.set([color.r * left, color.g * left, color.b * left], i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(tint, 3));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+}
+
+/** Rough shapes around the car, only ever seen as reflections. */
+function surroundings() {
+  const flat = (color: number) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, fog: false });
+  const road = new THREE.Mesh(new THREE.CircleGeometry(400, 48).rotateX(-Math.PI / 2), flat(0x2b2a2e));
+  road.position.y = -1.2;
+  // Woods on the landward side, uneven along the top; open sea on the other.
+  const parts: THREE.Mesh[] = [road];
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 1.15 - Math.PI * 0.58, tall = 9 + 8 * Math.abs(Math.sin(i * 2.7) * Math.cos(i * 1.3));
+    const tree = new THREE.Mesh(new THREE.PlaneGeometry(5.6, tall), flat(i % 3 ? 0x2e3a1c : 0x3e4a24));
+    tree.position.set(Math.cos(a) * 42, tall / 2 - 1.5, Math.sin(a) * 42);
+    tree.lookAt(0, tree.position.y, 0);
+    parts.push(tree);
+  }
+  return parts;
 }

@@ -177,11 +177,17 @@ const EVENT_SOUNDS = { barrier: 'crash', cone: 'cone', bump: 'bump', star: 'star
 
 function onRaceEvent(event: RaceEvent) {
   if (event in EVENT_SOUNDS) sound.play(EVENT_SOUNDS[event as keyof typeof EVENT_SOUNDS]);
-  if (event === 'barrier') { scene.shake(1); say('Crash!'); }
-  else if (event === 'cone') { if (car.boost <= 0) scene.shake(0.45); }
-  else if (event === 'bump') scene.shake(0.35);
+  if (event === 'barrier') { scene.hit('barrier', car); say('Crash!'); }
+  else if (event === 'cone') scene.hit('cone', car);
+  else if (event === 'bump') scene.hit('bump', car, nearestSide());
   else if (event === 'nitro') say(usingCamera ? 'Nitro ready. Push your paper forward!' : 'Nitro ready. Press space!', 1.8);
   else if (event === 'finish') finish();
+}
+
+/** Which side the closest rival is on: -1 left, 1 right. */
+function nearestSide() {
+  const closest = race!.rivals.reduce((a, b) => (Math.abs(b.s - car.s) < Math.abs(a.s - car.s) ? b : a));
+  return Math.sign(closest.offset - car.offset) || 1;
 }
 
 /** Best results are kept on this computer. */

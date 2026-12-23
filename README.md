@@ -47,9 +47,12 @@ Each frame uses the best cue available, in this order:
 | `src/game/raceView.ts` | Draws rivals, obstacles, pickups and the start and finish |
 | `src/game/sound.ts` | Engine, gears, passing cars, effects and music. Loudness of each is in `LEVELS`, songs in `SONGS` |
 | `public/sounds/CREDITS.md` | Where every recording and song came from. All are CC0, free for any use |
-| `src/game/scene.ts` | Camera, light and effects |
+| `src/game/scene.ts` | Camera and light |
+| `src/game/effects.ts` | Smoke, dust, sparks, tyre marks and rushing air |
+| `src/game/sharpness.ts` | Lowers the picture's sharpness on slow computers and raises it again when it can |
 | `src/game/coast.ts` | Generates the coast, plants and roadside as you drive |
-| `src/game/carModel.ts` | The car's shape and materials |
+| `src/game/carModel.ts` | Loads the car, paints it and works its wheels and lights |
+| `public/car/CREDITS.md` | Who made the car. **The credit must stay visible in the game** (it is at the bottom of the menu) |
 
 Run `npm test` to check tracking, driving and race fairness against generated images.
 

@@ -42,6 +42,7 @@ export class Coast {
   private readonly tarmac = new THREE.MeshStandardMaterial({ map: asphalt(), roughness: 0.78, envMapIntensity: 0.55 });
   private readonly gravel: THREE.MeshLambertMaterial;
   private readonly kerb = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.6 });
+  private readonly worn = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   private readonly steel = new THREE.MeshStandardMaterial({ color: 0x7d838b, metalness: 0.7, roughness: 0.42, side: THREE.DoubleSide });
   private readonly post = new THREE.BoxGeometry(0.12, 0.95, 0.16).translate(0, 0.35, 0);
 
@@ -102,6 +103,8 @@ export class Coast {
       const kerb = this.buildKerb(start, side);
       if (kerb) add(kerb, this.kerb);
     }
+    const worn = this.buildWorn(start);
+    if (worn) add(worn, this.worn);
     // Folded steel guard rail along the drop to the sea.
     add(this.ribbon(start, [[-RAIL + 0.02, 0.42], [-RAIL + 0.1, 0.5], [-RAIL + 0.02, 0.58], [-RAIL + 0.1, 0.66], [-RAIL + 0.02, 0.74]], 4), this.steel, true);
     const posts = new THREE.InstancedMesh(this.post, this.steel, LENGTH / 4);
@@ -191,6 +194,36 @@ export class Coast {
     }
     if (!index.length) return null;
     return mesh(new Float32Array(position), null, null, index, new Float32Array(color));
+  }
+
+  /** Rubber that earlier cars left through the bends, fading in and out with the curve. */
+  private buildWorn(start: number) {
+    const position: number[] = [], color: number[] = [], index: number[] = [];
+    const dark = (s: number, lane: number) => smooth(0.004, 0.011, Math.abs(curvatureAt(s))) * (0.12 + 0.3 * noise(s / 9, lane * 7)) * smooth(0.3, 0.55, noise(s / 31, lane * 3 + 1));
+    for (const [lane, offset] of [-2.6, -0.9, 1.3, 2.9].entries()) {
+      for (let i = 0; i < LENGTH; i += 2) {
+        const a = dark(start + i, lane), b = dark(start + i + 2, lane);
+        if (a + b < 0.02) continue;
+        for (const track of [-0.8, 0.8]) {
+          const base = position.length / 3;
+          for (const [s, alpha] of [[start + i, a], [start + i + 2, b]]) {
+            const drift = Math.sin(s / 17 + lane) * 0.5;
+            for (const w of [-0.11, 0.11]) {
+              const p = this.beside(s, offset + drift + track + w);
+              position.push(p.x, p.y + 0.034, p.z);
+              color.push(0.012, 0.011, 0.012, alpha);
+            }
+          }
+          index.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        }
+      }
+    }
+    if (!index.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(color, 4));
+    g.setIndex(index);
+    return g;
   }
 
   private plant(piece: THREE.Group, id: number) {

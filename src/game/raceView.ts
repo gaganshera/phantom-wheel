@@ -1,16 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createRival, type Paint } from './carModel';
+import { createRival } from './carModel';
 import { RACE, type Item, type ItemKind, type Race } from './race';
 import { heightAt, ROAD_HALF_WIDTH } from './road';
 import { banner, checks, stripes } from './textures';
 
 type Place = (s: number, offset: number) => { x: number; y: number; z: number; heading: number };
 
-const PAINTS: Paint[] = [
-  { body: 0x0b3fa8, stripe: 0xe8e4d8 }, { body: 0xd99a06, stripe: 0x17181c }, { body: 0x0d6b48, stripe: 0xd9b45a },
-  { body: 0xc9c6bd, stripe: 0xb00d05 }, { body: 0x1b1c22, stripe: 0xe0620d },
-];
+/** Blue, amber, green, silver and graphite. */
+const PAINTS = [0x0b3fa8, 0xe08a00, 0x0d6b48, 0xc9c6bd, 0x2a2c34];
 const MOST = 48; // of each kind on screen
 const VIEW = 330;
 /** Seconds a knocked-over object stays in the air. */
@@ -22,12 +20,13 @@ interface Look { parts: { mesh: THREE.InstancedMesh }[]; }
 export class RaceView {
   readonly group = new THREE.Group();
   private readonly looks: Record<ItemKind, Look>;
-  private readonly rivals = PAINTS.map(createRival);
+  private readonly rivals: THREE.Group[];
   private readonly place: Place;
   private readonly dummy = new THREE.Object3D();
 
-  constructor(place: Place) {
+  constructor(place: Place, reflections: THREE.Texture) {
     this.place = place;
+    this.rivals = PAINTS.map((paint) => createRival(paint, reflections));
     const metal = (color: number, glow = 0) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, metalness: 0.55, roughness: 0.28 });
     const matt = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.65 });
 

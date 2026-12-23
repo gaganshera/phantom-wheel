@@ -194,6 +194,23 @@ export function softDot() {
   return new THREE.CanvasTexture(g.canvas);
 }
 
+/** Uneven puff of smoke. */
+export function smokePuff() {
+  const random = randomFrom(5);
+  const g = paint(128, 128, (g) => {
+    for (let i = 0; i < 26; i++) {
+      const a = random() * 6.3, far = random() * 30, r = 14 + random() * 18;
+      const x = 64 + Math.cos(a) * far, y = 64 + Math.sin(a) * far;
+      const blob = g.createRadialGradient(x, y, 0, x, y, r);
+      blob.addColorStop(0, 'rgba(255,255,255,0.2)');
+      blob.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = blob;
+      g.fillRect(0, 0, 128, 128);
+    }
+  });
+  return new THREE.CanvasTexture(g.canvas);
+}
+
 /** Lettered board for the start and finish, with a chequered edge. */
 export function banner(text: string) {
   const g = paint(1024, 128, (g) => {
