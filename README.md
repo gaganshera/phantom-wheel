@@ -37,7 +37,8 @@ settings and a recording of your fastest race are kept in the browser. That reco
 
 The hand and face models are downloaded from Google the first time. Without them the game can
 still follow a pale sheet of paper, but not bare hands, and has no mouth horn.
-Camera video stays on the computer.
+Camera video stays on the computer. The published game counts visits and races with GoatCounter, without cookies;
+games on `localhost` are not counted.
 
 ## How tracking works
 

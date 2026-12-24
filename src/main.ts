@@ -11,6 +11,7 @@ import { clock, countUp, fillResults, Menus, ordinal, showBest } from './menus';
 import { changeSky, nextSky, saveSettings, settings, skyLabel } from './settings';
 import { LiftDetector, MouthHorn, PushDetector, Steering, TUNING } from './steering';
 import type { Source } from './vision/types';
+import { countEvent } from './visits';
 
 /** `lost` waits for the paper to come back; `paused` waits for the player to choose. */
 type Phase = 'menu' | 'find' | 'calibrate' | 'countdown' | 'drive' | 'lost' | 'paused' | 'finish' | 'done';
@@ -213,6 +214,7 @@ function drawOverlay(tracking: Reading['tracking'], hands: Reading['hands']) {
 
 function startRun(withCamera: boolean) {
   usingCamera = withCamera;
+  countEvent(withCamera ? 'race-camera' : 'race-keys');
   car = carOnGrid();
   race = new Race(Math.floor(Math.random() * 1e6));
   heldRight = steer = 0;
@@ -240,6 +242,7 @@ async function startWithCamera() {
     await camera.start();
     startRun(true);
   } catch (error) {
+    countEvent('camera-failed');
     ui.error.textContent = (error as Error).message;
     ui.error.hidden = false;
   }
@@ -331,6 +334,7 @@ function finish() {
 }
 
 function showResults() {
+  countEvent(usingCamera ? 'finish-camera' : 'finish-keys');
   heldRight = 0;
   setPhase('done');
   scene.look('show', 1.6);
