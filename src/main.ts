@@ -28,9 +28,9 @@ const ui = {
   stats: $('stats'), time: $('time'), speed: $('speed'), bar: $('bar'), speedo: $('speedo'),
   place: $('place'), ordinal: $('ordinal'), stars: $('stars'), nitro: $('nitro'), note: $('note'),
   retry: $('retry'), hold: $('hold'), lights: $('lights'), placing: $('placing'), placed: $('placed'),
-  placedOrdinal: $('placed-ordinal'), placedText: $('placed-text'), fade: $('fade'), logo: $('logo'),
+  placedOrdinal: $('placed-ordinal'), placedText: $('placed-text'), fade: $('fade'), logo: document.querySelector<SVGElement>('#logo svg')!,
   preview: $('preview'), video: $<HTMLVideoElement>('video'), overlay: $<HTMLCanvasElement>('overlay'),
-  reading: $('reading'), gauge: $('gauge'), sheet: $('sheet'), hint: $('hint'),
+  reading: $('reading'), gauge: $('gauge'), wheel: document.querySelector<SVGElement>('#wheel')!, hint: $('hint'),
   error: $('error'), camera: $<HTMLButtonElement>('camera'), keyboard: $<HTMLButtonElement>('keyboard'),
   sensitivity: $<HTMLInputElement>('sensitivity'), volume: $<HTMLInputElement>('volume'), music: $<HTMLInputElement>('music'), sky: $('sky'),
   ghost: $('ghost'), mouth: $('mouth'), rivalGhost: $('rival-ghost'), gap: $('gap'),
@@ -441,11 +441,11 @@ function frame(now: number) {
   scene.showGhost((phase === 'drive' || phase === 'paused' || phase === 'lost') && ghost ? ghost.at(race!.time) : null, car);
   updateSound();
   const tilt = usingCamera ? steering.angle(now) : steer * TUNING.fullLock;
-  ui.sheet.style.rotate = `${tilt}rad`;
-  ui.sheet.style.translate = `0 ${phase === 'drive' && usingCamera ? -car.lift * 26 : 0}px`;
+  ui.wheel.style.rotate = `${tilt}rad`;
+  ui.wheel.style.translate = `0 ${phase === 'drive' && usingCamera ? -car.lift * 26 : 0}px`;
   ui.gauge.classList.toggle('lost', missing > TUNING.holdMs);
-  // The logo is a sheet of paper, and steers the car behind the menu.
-  if (phase === 'menu') ui.logo.style.rotate = `${Math.max(-9, Math.min(9, steer * 24)) - 2}deg`;
+  // The wheel in the logo steers the car behind the menu.
+  if (phase === 'menu') ui.logo.style.rotate = `${Math.max(-50, Math.min(50, steer * 110))}deg`;
   scene.render(car, steer, dt * pace, race, dt);
 }
 

@@ -1,7 +1,9 @@
-# Paper Steering
+# Phantom Wheel
 
 A racing game you steer in front of your webcam, with bare hands or by tilting a paper or a book. Race five rivals down
 the coast, collect stars and nitro, and dodge or jump barriers and cones, by day, at night, in mist and in rain.
+
+![Racing past the village at sunset](screenshots/gameplay.png)
 
 ```bash
 npm install

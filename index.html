@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Paper Steering</title>
+    <title>Phantom Wheel</title>
     <meta name="description" content="A racing game you steer in front of your webcam, with bare hands or by tilting a paper or a book." />
     <meta name="theme-color" content="#0d111b" />
-    <meta property="og:title" content="Paper Steering" />
+    <meta property="og:title" content="Phantom Wheel" />
     <meta property="og:description" content="Race down the coast, steering with bare hands or with a paper or book in front of your webcam." />
     <meta property="og:image" content="preview.jpg" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><g transform='rotate(-14 16 16)'><rect x='3' y='7' width='26' height='18' fill='%23fffdf6' stroke='%2327323f' stroke-width='2'/><path d='M7 16h18' stroke='%23e5432d' stroke-width='3'/></g></svg>" />
@@ -36,14 +36,22 @@
       <figcaption id="reading">Looking for your hands</figcaption>
     </figure>
 
-    <div id="gauge" hidden aria-hidden="true"><div id="sheet"></div></div>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="wheel-shape" viewBox="0 0 200 200">
+        <circle cx="100" cy="100" r="84" fill="none" stroke="currentColor" stroke-width="16" />
+        <path d="M24 92 Q100 74 176 92 L172 108 Q136 104 122 122 L112 180 H88 L78 122 Q64 104 28 108 Z" fill="currentColor" />
+        <circle cx="100" cy="103" r="15" fill="var(--accent)" />
+        <path d="M27.3 58 A84 84 0 0 1 58 27.3 M142 27.3 A84 84 0 0 1 172.7 58" fill="none" stroke="var(--accent)" stroke-width="18" stroke-linecap="round" />
+      </symbol>
+    </svg>
+    <div id="gauge" hidden aria-hidden="true"><svg id="wheel" viewBox="0 0 200 200"><use href="#wheel-shape" /></svg></div>
     <p id="hint" role="status" hidden></p>
     <div id="lights" role="img" aria-label="Start lights" hidden><i></i><i></i><i></i></div>
     <div id="placing" role="status" hidden><strong><b id="placed">1</b><small id="placed-ordinal">st</small></strong><span id="placed-text"></span></div>
 
     <main id="menus" data-screen="home">
       <section id="home">
-        <h1 id="logo"><span>Paper</span><span>Steering</span></h1>
+        <h1 id="logo"><svg viewBox="0 0 200 200" aria-hidden="true"><use href="#wheel-shape" /></svg><span>Phantom</span> <span>Wheel</span></h1>
         <p class="lead">Race down the coast with your hands as the wheel. Hold a paper or a book, or nothing at all.</p>
         <nav>
           <button id="camera">Race with camera</button>

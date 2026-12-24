@@ -52,14 +52,8 @@ strong, h1, h2, h3 { font-stretch: 112%; font-style: normal; }
 #reading { font-size: 13px; padding: 7px 6px 4px; font-variant-numeric: tabular-nums; }
 
 #gauge { position: fixed; bottom: 48px; left: 48px; }
-#sheet {
-  width: 128px; height: 86px; border-radius: 2px;
-  background:
-    linear-gradient(var(--accent), var(--accent)) center / 100% 6px no-repeat,
-    linear-gradient(115deg, #fffefa, #e9e2d2);
-  box-shadow: 0 12px 28px rgb(10 14 22 / 0.45);
-}
-#gauge.lost #sheet { opacity: 0.4; }
+#wheel { display: block; width: 124px; height: 124px; color: rgb(255 253 247 / 0.86); filter: drop-shadow(0 8px 18px rgb(10 14 22 / 0.5)); }
+#gauge.lost #wheel { opacity: 0.35; }
 #hint {
   position: fixed; top: 34%; left: 50%; translate: -50% 0; margin: 0; padding: 12px 24px; border-radius: 12px;
   font-size: 22px; font-weight: 600; text-align: center; max-width: 88vw;
@@ -75,16 +69,22 @@ strong, h1, h2, h3 { font-stretch: 112%; font-style: normal; }
 #lights i.on { background: radial-gradient(circle at 50% 42%, #ff8a70, #ff2d12 58%); box-shadow: 0 0 36px rgb(255 60 25 / 0.75); }
 #lights.go i { background: radial-gradient(circle at 50% 42%, #b5ffc4, #1fdc58 58%); box-shadow: 0 0 40px rgb(40 235 100 / 0.75); }
 
-/* A sheet of paper with a line across it: the game's logo, and where you finished. */
-#logo, #placing {
+/* The name, over a wheel that is hardly there. */
+#logo {
+  position: relative; display: flex; flex-direction: column; width: max-content; margin: 0 0 30px; padding: 18px 0 14px;
+  font-size: 92px; font-weight: 850; line-height: 0.9; letter-spacing: -0.04em; text-shadow: 0 4px 26px rgb(8 12 20 / 0.6);
+}
+#logo span { position: relative; }
+#logo svg {
+  position: absolute; top: 50%; right: -92px; width: 236px; height: 236px; margin-top: -118px; color: #cfe3ff; opacity: 0.42;
+  filter: drop-shadow(0 0 16px rgb(150 200 255 / 0.75));
+}
+
+/* A card with a line across it, for where you finished. */
+#placing {
   color: var(--ink); border-radius: 3px; box-shadow: 0 22px 50px rgb(8 12 20 / 0.45);
   background: linear-gradient(var(--accent), var(--accent)) center / 100% 8px no-repeat, linear-gradient(115deg, #fffefa, #e9e2d2);
 }
-#logo {
-  display: inline-flex; flex-direction: column; margin: 0 0 30px 4px; padding: 14px 30px 18px; rotate: -3deg;
-  font-size: 76px; font-weight: 850; line-height: 1; letter-spacing: -0.035em;
-}
-#logo span + span { margin-top: 24px; }
 #placing {
   position: fixed; top: 9%; left: 50%; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
   width: 330px; height: 224px; padding: 4px 20px 22px; translate: -50% 0; rotate: -4deg; animation: land 0.45s cubic-bezier(0.2, 0.9, 0.25, 1) both;
@@ -190,7 +190,8 @@ kbd { display: inline-block; min-width: 30px; padding: 3px 8px; border-radius: 6
   #results nav { margin: 12px 0 10px; }
 }
 @media (max-height: 760px) {
-  #logo { font-size: 60px; margin-bottom: 22px; }
+  #logo { font-size: 74px; margin-bottom: 18px; }
+  #logo svg { width: 190px; height: 190px; margin-top: -95px; right: -74px; }
   h2 { font-size: 42px; }
   #menus section > nav:not(.row) { margin-top: 16px; margin-bottom: 16px; }
   button { font-size: 23px; padding-block: 9px 10px; }
@@ -212,7 +213,8 @@ kbd { display: inline-block; min-width: 30px; padding: 3px 8px; border-radius: 6
   #preview { top: 12px; right: 12px; }
   #speed { font-size: 58px; }
   #gauge { left: 24px; bottom: 28px; }
-  #logo { font-size: 52px; }
+  #logo { font-size: 68px; }
+  #logo svg { width: 176px; height: 176px; margin-top: -88px; right: -58px; }
   h2 { font-size: 38px; }
   #menus { background: rgb(13 17 27 / 0.72); }
   #lights i { width: 44px; height: 44px; }

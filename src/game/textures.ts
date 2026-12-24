@@ -259,21 +259,6 @@ export function stripes() {
   return finish(new THREE.CanvasTexture(g.canvas));
 }
 
-export function plate() {
-  const g = paint(256, 64, (g) => {
-    g.fillStyle = '#f7f4ea';
-    g.fillRect(0, 0, 256, 64);
-    g.strokeStyle = g.fillStyle = '#1d2530';
-    g.lineWidth = 4;
-    g.strokeRect(5, 5, 246, 54);
-    g.font = '800 44px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('PAPER 1', 128, 35);
-  });
-  return finish(new THREE.CanvasTexture(g.canvas));
-}
-
 /** Blocks of pale stone, 4 m across. `rough` leaves the blocks uneven, as on an old wall. */
 export function stone(rough = 1) {
   const S = 512;

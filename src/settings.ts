@@ -1,5 +1,6 @@
 import { SKIES, type SkyName, TOUR } from './game/skies';
 
+/** Saved under the game's first name, so nobody loses their scores and settings. */
 const SAVED = 'paper-steering-settings';
 
 /** Choices kept on this computer between visits. */
