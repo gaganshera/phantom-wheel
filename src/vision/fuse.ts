@@ -40,6 +40,7 @@ class Loyalty {
   private trace: { time: number; reading: number; turned: number }[] = [];
   private moved = 0;
   private followed = 0;
+  private proofs = 0;
 
   add(reading: number, turned: number, time: number) {
     this.trace = this.trace.filter((entry) => time - entry.time < 300);
@@ -49,11 +50,17 @@ class Loyalty {
     const expected = turned - old.turned, got = wrapLine(reading - old.reading);
     this.moved = this.moved * 0.95 + expected * expected;
     this.followed = this.followed * 0.95 + expected * Math.max(-2 * Math.abs(expected), Math.min(2 * Math.abs(expected), got));
+    this.proofs = this.moved > (6 * DEG) ** 2 && this.followed > this.moved * 0.75 ? this.proofs + 1 : 0;
   }
 
   /** Movement could not be followed for a moment, so older readings cannot be compared. */
   interrupt() {
     this.trace = [];
+  }
+
+  /** It has clearly been turning with the hands. */
+  get proven() {
+    return this.proofs >= 4;
   }
 
   get doubtful() {
@@ -69,7 +76,8 @@ class Closeness {
 
   add(size: number, time: number) {
     const dt = time - this.at;
-    if (dt > 1500) this.usual = this.now = size;
+    // Hands coming back into view start afresh, or raising them would look like a push.
+    if (dt > 300) this.usual = this.now = size;
     this.now += (size - this.now) * Math.min(1, dt / 60);
     // Slow to follow a push, quicker to follow the object moving away again.
     this.usual += (this.now - this.usual) * Math.min(1, dt / (this.now > this.usual ? 3500 : 900));
@@ -97,6 +105,10 @@ export class ObjectTracker {
   /** The cue the others are lined up with. */
   private anchor: Cue | null = null;
   private center: Point | null = null;
+  /** Height of the object in pixels from the top. Followed like the angle: movement carries it, sightings nudge it. */
+  private level: number | null = null;
+  /** Hands and the middle of the sheet can be at different heights. */
+  private readonly levels = new Map<'hands' | 'sheet', number>();
   private seenAt = -Infinity;
   /** When a cue last confirmed the angle. */
   private confirmedAt = -Infinity;
@@ -104,6 +116,8 @@ export class ObjectTracker {
   private span = 0;
   /** Width of a hand in pixels, if known. */
   private handWidth = 0;
+  /** The same without the flicker, for judging heights. */
+  private steadyWidth = 0;
   private bothAt = -Infinity;
   private oneAt = -Infinity;
   private handAngle: number | null = null;
@@ -113,8 +127,11 @@ export class ObjectTracker {
   private history: { time: number; angle: number }[] = [];
   private readonly mover = new MotionTracker();
   private moves: { time: number; motion: Motion }[] = [];
-  /** How surely something is held between the hands, 0 to 1. */
-  private holding = 0.7;
+  /** Share of what is between the hands that has been moving with them, 0 to 1. */
+  private holding = 0.5;
+  /** Whether something is held between the hands, or they are bare. Null until it is clear. */
+  private object: boolean | null = null;
+  private looks = 0;
   private palms: Point[] = [];
   /** Visible hands in pixels, carried along to the latest picture. */
   private live: Point[] = [];
@@ -131,7 +148,10 @@ export class ObjectTracker {
   private shape: number | null = null;
   private source: Source = 'hands';
   private readonly sheetSize = new Closeness();
+  /** Distance between the hands, and the size of the hands themselves. */
   private readonly handSize = new Closeness();
+  private readonly palmSize = new Closeness();
+  private near = { closeness: 1, time: -Infinity };
   private share: number = SHARES[0];
   private misses = 0;
   private width = 320;
@@ -154,10 +174,15 @@ export class ObjectTracker {
       const [a, b] = at;
       this.span = Math.hypot(b.x - a.x, b.y - a.y);
       const width = palms.reduce((sum, p) => sum + (p.size ?? 0), 0) / 2 * w;
-      if (width) this.handWidth = width;
+      if (width) {
+        this.handWidth = width;
+        this.palmSize.add(width, time);
+        this.steadyWidth += (width - this.steadyWidth) * (this.steadyWidth ? 0.2 : 1);
+      }
       this.handSize.add(this.span, time);
       this.handAngle = Math.atan2(b.y - a.y, b.x - a.x);
       this.center = now({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      this.sight('hands', this.center.y);
       this.handAt = this.bothAt = this.oneAt = time;
       this.handUsed = false;
     } else if (at.length === 0) {
@@ -192,6 +217,19 @@ export class ObjectTracker {
         }
       }
     }
+  }
+
+  /** Lets one sighting correct the height a little. */
+  private sight(cue: 'hands' | 'sheet', y: number) {
+    if (this.level === null) {
+      this.levels.clear();
+      this.level = y;
+    }
+    let offset = this.levels.get(cue);
+    if (offset === undefined) this.levels.set(cue, offset = y - this.level);
+    const off = y - offset - this.level;
+    this.level += clamp(off * 0.25, this.width * 0.02);
+    this.levels.set(cue, offset + off * 0.02);
   }
 
   /** True while pictures are being followed, so hand positions need not be reported. */
@@ -275,7 +313,7 @@ export class ObjectTracker {
       const wide = this.handWidth || this.span * 0.25, r = Math.max(9, Math.min(w * 0.09, wide * 0.5));
       if (time - this.oneAt < NO_HANDS_MS) for (const hand of this.live) areas.push({ center: hand, angle: 0, halfW: r, halfH: r, held: true });
       if (this.sheet && this.center && time - this.sheet.time < 300) areas.push({ center: this.center, angle: this.angle, halfW: this.sheet.w / 2, halfH: this.sheet.h / 2, held: false });
-      else if (this.center && this.span && !this.bare(time)) areas.push({ center: this.center, angle: this.angle, halfW: this.span * 0.5, halfH: this.span * 0.36, held: false });
+      else if (this.center && this.span && !this.joined) areas.push({ center: this.center, angle: this.angle, halfW: this.span * 0.5, halfH: this.span * 0.36, held: false, unsure: this.unproven(time) });
     }
     const before = this.moves[this.moves.length - 1];
     const guess = before && gap < 70 && this.moves.length > 1 && time - before.time < 80 ? (p: Point) => carry(before.motion, p) : (p: Point) => p;
@@ -293,7 +331,7 @@ export class ObjectTracker {
       return false;
     }
     const { motion, together } = found;
-    if (together !== null) this.holding += (together - this.holding) * 0.15;
+    if (together !== null) this.judge(together);
     this.assumed = 0;
     this.shift(motion, time);
     this.turned += motion.turn;
@@ -306,13 +344,30 @@ export class ObjectTracker {
     this.moves.push({ time, motion });
     this.angle = wrapLine(this.angle + motion.turn);
     this.live = this.live.map((p) => carry(motion, p));
-    if (this.center) this.center = carry(motion, this.center);
+    if (!this.center) return;
+    const next = carry(motion, this.center);
+    if (this.level !== null) this.level += next.y - this.center.y;
+    this.center = next;
   }
 
-  /** True when both hands are in view with nothing between them: only the player's clothes. */
-  private bare(time: number) {
-    if (time - this.bothAt > NO_HANDS_MS) return false;
-    return (this.handWidth > 0 && this.span < this.handWidth * 1.9) || (this.holding < 0.35 && time - this.bothAt < 400);
+  /** Fists held together, with no room for anything between them. */
+  private get joined() {
+    return this.handWidth > 0 && this.span < this.handWidth * 1.9;
+  }
+
+  /**
+   * True while both hands are in view and nothing between them has been seen to move with them.
+   * It may be only the player's clothes, so the hands alone steer.
+   */
+  private unproven(time: number) {
+    return time - this.bothAt < NO_HANDS_MS && (this.joined || !this.object);
+  }
+
+  /** Works out from real movement whether the hands hold something, so nobody has to say. */
+  private judge(together: number) {
+    this.holding += (together - this.holding) * 0.15;
+    if (this.holding > 0.65) this.object = true;
+    else if (this.holding < 0.35 && !Object.values(this.loyalty).some((each) => each.proven)) this.object = false;
   }
 
   update(frame: Frame, time: number): Tracking | null {
@@ -322,9 +377,10 @@ export class ObjectTracker {
     if (time - this.seenAt > MEMORY_MS) {
       this.angle = 0;
       this.doubt = Infinity;
-      this.shape = this.sheet = null;
+      this.shape = this.sheet = this.level = null;
       this.history = [];
-      this.holding = 0.7;
+      this.holding = 0.5;
+      this.object = null;
       if (time - this.bothAt > MEMORY_MS && time - this.oneAt > MEMORY_MS) this.center = null;
     }
     const image = luminance(frame);
@@ -339,8 +395,12 @@ export class ObjectTracker {
     if (lost && handsNow) this.angle = wrapLine(this.handAngle! - (this.cues.get('hands')?.offset ?? 0));
 
     const seen = this.look(image, w, h, time, moved ? 0 : gap);
-    if (seen) this.loyalty[seen.source].add(seen.angle, this.turned, time);
-    if (seen && !this.loyalty[seen.source].doubtful && this.correct(seen.source, seen.angle, this.angle, time)) {
+    if (seen) {
+      this.loyalty[seen.source].add(seen.angle, this.turned, time);
+      // Folds and zips can turn along with the arms for a moment, so the detail around them must not disagree.
+      if (this.loyalty[seen.source].proven && this.holding > 0.35) this.object = true;
+    }
+    if (seen && !seen.trial && !this.loyalty[seen.source].doubtful && this.correct(seen.source, seen.angle, this.angle, time)) {
       if (lost) this.history.push({ time, angle: this.angle });
       this.objectAt = time;
       if (lost) this.useHands(time);
@@ -360,7 +420,10 @@ export class ObjectTracker {
 
   /** Looks for the object itself in the picture. `blind` is how long nothing could be followed. */
   private look({ lum, ...rest }: ReturnType<typeof luminance>, w: number, h: number, time: number, blind: number) {
-    if (this.bare(time)) return null;
+    if (this.joined && this.unproven(time)) return null;
+    // Nothing is taken from what it finds until that has proved to belong to the hands.
+    const trial = this.unproven(time);
+    if (trial && ++this.looks % 2) return null;
     const image = { lum, ...rest };
     const bothNow = time - this.bothAt < FRESH_MS;
     const expect = (cue: Cue) => this.angle + (this.cues.get(cue)?.offset ?? 0);
@@ -388,13 +451,15 @@ export class ObjectTracker {
     this.misses = found ? 0 : this.misses + 1;
     if (found) {
       const { rect, line } = found;
+      if (trial) return { angle: line?.angle ?? rect.angle, source: line ? 'line' as const : 'paper' as const, outline: null, line: null, trial };
       this.share = found.share;
       this.center = rect.center;
+      this.sight('sheet', rect.center.y);
       this.sheet = { w: rect.w, h: rect.h, time };
       this.sheetSize.add(Math.sqrt(rect.w * rect.h), time);
       const shape = rect.w / rect.h;
       this.shape = this.shape === null ? shape : this.shape + (shape - this.shape) * 0.1;
-      return { angle: line?.angle ?? rect.angle, source: line ? 'line' as const : 'paper' as const, outline: corners(rect), line: line?.ends ?? null };
+      return { angle: line?.angle ?? rect.angle, source: line ? 'line' as const : 'paper' as const, outline: corners(rect), line: line?.ends ?? null, trial };
     }
 
     // Anything else flat: read its direction between the hands, or where they last were.
@@ -410,7 +475,7 @@ export class ObjectTracker {
       const x = hand.x + Math.cos(along) * reach, y = hand.y + Math.sin(along) * reach;
       this.center = { x: this.center.x + (x - this.center.x) * 0.3, y: this.center.y + (y - this.center.y) * 0.3 };
     }
-    return { angle, source: 'edges' as const, outline: corners({ ...zone, angle }), line: null };
+    return { angle, source: 'edges' as const, outline: corners({ ...zone, angle }), line: null, trial };
   }
 
   /** The area between the hands. */
@@ -427,10 +492,21 @@ export class ObjectTracker {
       // The camera faces the player, so their right turn looks like a left one.
       tilt: -this.angle,
       source,
-      closeness: this.handSize.read(time) ?? this.sheetSize.read(time) ?? 1,
+      closeness: this.nearness(time),
+      level: -(this.level ?? this.center?.y ?? 0) / this.width,
+      hand: (this.steadyWidth || this.span * 0.3 || this.width * 0.1) / this.width,
       outline: outline && outline.map(unit),
       line: line && [unit(line[0]), unit(line[1])],
     };
+  }
+
+  /** Bare hands can drift apart, so coming closer must make the hands themselves look bigger too. */
+  private nearness(time: number) {
+    const apart = this.handSize.read(time), palms = this.palmSize.read(time);
+    const now = apart === null ? this.sheetSize.read(time) : palms === null ? apart : Math.min(apart, palms * 1.04);
+    if (now !== null) this.near = { closeness: now, time };
+    // A hand out of view for a moment is no sign that the player moved back.
+    return time - this.near.time < 1000 ? this.near.closeness : 1;
   }
 
   get handPoints() {

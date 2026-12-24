@@ -60,6 +60,8 @@ export interface Pose {
   x?: number;
   y?: number;
   z?: number;
+  /** Distance between bare fists, in centimetres. Joined unless given. */
+  apart?: number;
 }
 export interface Scene {
   thing: Thing | null;
@@ -98,11 +100,11 @@ export function grips(thing: Thing, pose: Pose): [Point, Point] {
   }) as [Point, Point];
 }
 
-/** Two fists held together, as when steering with nothing in the hands. */
+/** Two bare fists, joined or held apart as if around a wheel. */
 export function fists(pose: Pose): [Point, Point] {
-  const c = middle(pose), a = pose.turn * DEG;
+  const c = middle(pose), a = pose.turn * DEG, half = (pose.apart ?? 10) / 2;
   return ([-1, 1] as const).map((side) => {
-    const p = project([c[0] + side * 5 * Math.cos(a), c[1] + side * 5 * Math.sin(a), c[2]]);
+    const p = project([c[0] + side * half * Math.cos(a), c[1] + side * half * Math.sin(a), c[2]]);
     return { x: p.x / WIDTH, y: p.y / HEIGHT };
   }) as [Point, Point];
 }
@@ -116,6 +118,9 @@ function room(px: number, py: number): Rgb {
   if (px < 66 && py > 52 && py < 88) return [[120, 52, 46], [60, 84, 110], [172, 150, 104], [70, 96, 74]][Math.max(0, Math.floor(px / 7)) % 4] as unknown as Rgb;
   return [156, 154, 148];
 }
+
+/** Lines between the fingers of a bare fist: where, and half as wide as. Uneven, as on a real hand. */
+const KNUCKLES = [[-2.9, 0.22], [-0.7, 0.3], [1.2, 0.18], [3.3, 0.26]];
 
 /** One camera picture. `poseAt` gives the pose at any moment, so movement blurs as it does on a real camera. */
 export function photograph(scene: Scene, poseAt: (ms: number) => Pose, ms: number): Frame {
@@ -138,7 +143,7 @@ export function photograph(scene: Scene, poseAt: (ms: number) => Pose, ms: numbe
         const dx = px - hands[k].x * WIDTH, dy = py - hands[k].y * HEIGHT, u = (dx * ca + dy * sa) / palm, v = (-dx * sa + dy * ca) / palm;
         const out = k ? u : -u;
         // A fist beside the object, with a thumb lying across its front.
-        if (Math.hypot((out - 1.5) / 4, v / 5) < 1) rgb = v % 2.4 > 1.9 || v % 2.4 < -1.9 ? [158, 108, 84] : [208, 158, 130];
+        if (Math.hypot((out - 1.5) / 4, v / 5) < 1) rgb = (thing ? v % 2.4 > 1.9 || v % 2.4 < -1.9 : KNUCKLES.some(([at, wide]) => Math.abs(v - at - out * 0.12) < wide)) ? [158, 108, 84] : [208, 158, 130];
         else if (thing && Math.hypot((out + 2.5) / 3.2, (v + 1.5) / 1.3) < 1) rgb = [214, 166, 138];
       }
       if (!rgb && thing) for (const { side, along, down, normal, far } of halves!) {

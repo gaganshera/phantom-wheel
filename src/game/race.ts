@@ -1,5 +1,6 @@
 import { CAR, Car } from './car';
 import { randomFrom } from './noise';
+import { rightLimit } from './places';
 
 export const RACE = {
   length: 2900,
@@ -31,6 +32,8 @@ export interface Item {
   kind: ItemKind;
   s: number;
   offset: number;
+  /** Stars this high can only be reached by jumping. */
+  up?: number;
   /** Race time when the player touched it. */
   hitAt: number | null;
 }
@@ -42,6 +45,8 @@ export interface Rival {
   speed: number;
   pace: number;
   lane: number;
+  /** Keeps out of the player's way until this race time, after being hooted at. */
+  yieldUntil: number;
   /** Race time at the finish line. */
   finishedAt: number | null;
 }
@@ -54,6 +59,8 @@ export type RaceEvent = ItemKind | 'bump' | 'boost' | 'finish';
 const TOUCH: Record<ItemKind, [number, number]> = {
   star: [2.6, 1.7], nitro: [2.6, 1.8], cone: [2.2, 1.15], barrier: [2.3, 1.8],
 };
+/** Jumping this high clears them, in metres. */
+const CLEARS = { cone: 0.35, barrier: 0.55 };
 
 /** Lays out obstacles and pickups. One lane always stays clear, never far from the last one. */
 export function layCourse(seed: number): Item[] {
@@ -80,6 +87,10 @@ export function layCourse(seed: number): Item[] {
       for (let i = 0; i < 4; i++) add('cone', s + i * 4.5, blocked);
     }
   }
+  // Some barriers have stars above them, for those who jump.
+  for (const { s, offset } of items.filter(({ kind }) => kind === 'barrier')) {
+    if (random() < 0.4) for (const [along, up] of [[-6, 0.9], [0, 1.35], [6, 0.9]]) items.push({ kind: 'star', s: s + along, offset, up, hitAt: null });
+  }
   return items;
 }
 
@@ -98,7 +109,7 @@ export class Race {
   constructor(seed: number) {
     this.items = layCourse(seed);
     this.rivals = RIVALS.map(({ pace }, i) => ({
-      ...GRID[i + 1], angle: 0, speed: 0, pace, lane: i % 2 ? 2 : 0, finishedAt: null,
+      ...GRID[i + 1], angle: 0, speed: 0, pace, lane: i % 2 ? 2 : 0, yieldUntil: 0, finishedAt: null,
     }));
   }
 
@@ -115,6 +126,13 @@ export class Race {
     return true;
   }
 
+  /** Cars just ahead move out of the way. Returns how many heard it. */
+  honk(car: Car): number {
+    const near = this.rivals.filter((rival) => rival.s > car.s - 2 && rival.s < car.s + 45 && Math.abs(rival.offset - car.offset) < 2.4);
+    for (const rival of near) rival.yieldUntil = this.time + 2.5;
+    return near.length;
+  }
+
   /** Call after the car has moved. */
   update(car: Car, dt: number): RaceEvent[] {
     const events: RaceEvent[] = [];
@@ -128,6 +146,8 @@ export class Race {
     for (const item of this.items) {
       const [along, across] = TOUCH[item.kind];
       if (item.hitAt !== null || Math.abs(item.s - car.s) > along || Math.abs(item.offset - car.offset) > across) continue;
+      if ((item.kind === 'cone' || item.kind === 'barrier') && car.lift > CLEARS[item.kind]) continue;
+      if (item.up && car.lift < item.up * 0.45) continue;
       item.hitAt = this.time;
       events.push(item.kind);
       if (item.kind === 'star') this.stars++;
@@ -171,6 +191,11 @@ export class Race {
         .sort((a, b) => Math.abs(RACE.lanes[a] - rival.offset) - Math.abs(RACE.lanes[b] - rival.offset));
       if (free.length) rival.lane = free[0];
     }
+    if (rival.yieldUntil > this.time && Math.abs(RACE.lanes[rival.lane] - car.offset) < 2.2) {
+      const free = [0, 1, 2].filter((lane) => Math.abs(RACE.lanes[lane] - car.offset) >= 2.2 && !this.blockedAhead(rival, lane))
+        .sort((a, b) => Math.abs(RACE.lanes[a] - rival.offset) - Math.abs(RACE.lanes[b] - rival.offset));
+      if (free.length) rival.lane = free[0];
+    }
     // Rivals ease off a little when far ahead and push when behind, to keep it close.
     const lead = Math.max(-1, Math.min(1, (rival.s - car.s) / 215));
     let target = rival.pace * (1 - lead * 0.09);
@@ -183,7 +208,7 @@ export class Race {
     rival.speed += Math.max((home ? -40 : -16) * dt, Math.min(9.6 * dt, target - rival.speed));
 
     const want = RACE.lanes[rival.lane] - rival.offset;
-    const sideways = Math.max(-3.2, Math.min(3.2, want * 1.6)) * Math.min(1, rival.speed / 10);
+    const sideways = Math.max(-3.2, Math.min(3.2, want * 1.6)) * (rival.yieldUntil > this.time ? 1.5 : 1) * Math.min(1, rival.speed / 10);
     rival.offset += sideways * dt;
     rival.angle += (Math.atan2(sideways, Math.max(6, rival.speed)) - rival.angle) * Math.min(1, dt * 8);
     rival.s += rival.speed * dt;
@@ -192,10 +217,10 @@ export class Race {
   /** Cars push each other aside, and whoever is behind loses speed. */
   private touch(rival: Rival, car: Car): boolean {
     const along = rival.s - car.s, across = rival.offset - car.offset;
-    if (Math.abs(along) > 4.3 || Math.abs(across) > 1.95) return false;
+    if (car.lift > 1.05 || Math.abs(along) > 4.3 || Math.abs(across) > 1.95) return false;
     const push = (1.95 - Math.abs(across)) * 0.5 * (Math.sign(across) || 1);
     if (Math.abs(across) > 1.15 || Math.abs(along) < 2.5) {
-      car.offset = Math.max(-CAR.railLimit, Math.min(CAR.grassLimit, car.offset - push));
+      car.offset = Math.max(-CAR.railLimit, Math.min(rightLimit(car.s), car.offset - push));
       rival.offset += push;
       car.slow(0.985);
     } else if (along > 0) {
@@ -230,7 +255,7 @@ export function autopilot(car: Car, race: Race | null, curvature: (s: number) =>
       let cost = Math.abs(lane - car.offset) * 0.25;
       for (const item of race.items) {
         const ahead = item.s - car.s;
-        if (item.hitAt !== null || ahead < -2 || ahead > 95 || Math.abs(item.offset - lane) > 1.5) continue;
+        if (item.hitAt !== null || item.up || ahead < -2 || ahead > 95 || Math.abs(item.offset - lane) > 1.5) continue;
         cost += (item.kind === 'barrier' ? 40 : item.kind === 'cone' ? 12 : item.kind === 'nitro' ? -5 : -2) * (1 - Math.max(0, ahead) / 138);
       }
       for (const rival of race.rivals) {

@@ -1,28 +1,38 @@
 # Paper Steering
 
-A racing game you steer by tilting a sheet of paper in front of your webcam. Race five rivals down
-the coast, collect stars and nitro, and dodge barriers and cones.
+A racing game you steer in front of your webcam, with bare hands or by tilting a paper or a book. Race five rivals down
+the coast, collect stars and nitro, and dodge or jump barriers and cones, by day, at night, in mist and in rain.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open the address it prints, choose **Race with camera**, and hold up a sheet of paper, or anything
-flat, with one hand at each end. A thick dark line across the middle makes tracking stronger.
+Open the address it prints, choose **Race with camera**, and hold your hands up like on a steering wheel:
 
-| Move | With paper | With keys |
+- two fists held together,
+- two fists held apart, or
+- a paper, a book or anything flat, with one hand at each end.
+
+There is nothing to choose: the game notices whether something is turning with your hands, and
+otherwise steers by the hands alone.
+
+| Move | With the camera | With keys |
 |---|---|---|
-| Steer | Tilt it left or right | Arrow keys, or A and D |
-| Nitro | Push it quickly towards the camera | Space or up arrow |
+| Steer | Turn your hands left or right | Arrow keys, or A and D |
+| Nitro | Push both hands quickly towards the camera | Space |
+| Jump | Lift both hands quickly | Up arrow or W |
+| Horn | Open your mouth wide, with your face in the picture | H |
 | Sound on or off | | M |
 | Next song | | N |
-| Pause | Lower it out of view | Esc |
-| Race again | Hold it tilted right on the results screen | Enter |
+| Pause | Take your hands out of view | Esc |
+| Race again | Hold your hands turned right on the results screen | Enter |
 
-In the menus, use the mouse, or the arrow keys and Enter. Your best score and time are kept in the browser.
+In the menus, use the mouse, or the arrow keys and Enter. Your best score and time, your
+settings and a recording of your fastest race are kept in the browser. That recording is the ghost car you race against.
 
-The hand model is downloaded from Google the first time. Without it the game still tracks the paper.
+The hand and face models are downloaded from Google the first time. Without them the game can
+still follow a pale sheet of paper, but not bare hands, and has no mouth horn.
 Camera video stays on the computer.
 
 ## How tracking works
@@ -35,6 +45,9 @@ Each frame uses the best cue available, in this order:
    (any color, so notebooks, cardboard and dark books work)
 4. the line between both hands
 
+With bare hands only the last one counts. The first three are ignored until what they find has been
+seen turning with the hands, so a zip or a striped shirt is not mistaken for a paper.
+
 | Path | What it does |
 |---|---|
 | `src/vision/paper.ts` | Finds the sheet and the line |
@@ -42,8 +55,10 @@ Each frame uses the best cue available, in this order:
 | `src/vision/fuse.ts` | Chooses the best cue and carries on when hands are hidden |
 | `src/vision/trackerWorker.ts` | Follows the object on every camera frame |
 | `src/vision/handsWorker.ts` | Finds the hands separately, so it never delays steering |
-| `src/steering.ts` | Calibration, smoothing, lost-paper handling. Feel settings are in `TUNING` |
+| `src/vision/faceWorker.ts` | Watches whether the mouth is open, about ten times a second |
+| `src/steering.ts` | Calibration, smoothing, lost-paper handling, and spotting a push, lift or open mouth. Feel settings are in `TUNING` |
 | `src/main.ts` | Runs the game from menu to start lights, race, finish and results |
+| `src/settings.ts` | Saved choices, and which sky comes next |
 | `src/menus.ts` | Menu screens, results table and best scores |
 | `src/game/car.ts` | Driving model. Speed and grip settings are in `CAR` |
 | `src/game/race.ts` | Rules: grid, course layout, rivals, finishing order, hits, nitro and points. Settings are in `RACE` and `POINTS` |
@@ -56,16 +71,23 @@ Each frame uses the best cue available, in this order:
 | `src/game/effects.ts` | Smoke, dust, sparks, tyre marks and rushing air |
 | `src/game/sharpness.ts` | Lowers the picture's sharpness on slow computers and raises it again when it can |
 | `src/game/coast.ts` | Generates the coast, plants and roadside as you drive |
+| `src/game/places.ts` | Where the landmarks are, and how the land makes room for them |
+| `src/game/landmarks.ts` | Lighthouse, village, bridge, windmills, gallery, castle, sunflowers, crowds, boats, gulls, balloons and signs |
+| `src/game/skies.ts` | The five skies: every colour and strength that changes with time and weather |
+| `src/game/sky.ts` | Draws the sky, haze, mountains and sea |
+| `src/game/rain.ts` | Falling rain |
+| `src/game/ghost.ts` | Records a race and plays it back |
 | `src/game/carModel.ts` | Loads the car, paints it and works its wheels and lights |
 | `public/car/CREDITS.md` | Who made the car. **The credit must stay visible in the game** (it is at the bottom of the menu) |
 
 Run `npm test` to check tracking, driving and race fairness against generated images.
 
-## Roadmap
+## Publishing
 
-1. **Steering prototype:** done.
-2. **Playable race** (this version): rivals, obstacles, score, restart, and nitro by pushing the
-   paper forward.
-3. **Extra moves:** lower the paper to brake, lift it to jump, open your mouth for the horn.
-4. **More to see and hear:** sound (done), more places to drive, times of day, ghost car.
-5. **Release:** tutorial, more browsers and laptops, hosting.
+`npm run build` puts the finished game in `dist`. Copy that folder to any web host. It works from any
+address, including a folder within a site, but the address must start with `https://`: browsers only
+allow the camera there and on this computer. No server code, accounts or keys are needed.
+`npm run preview` shows the finished game on this computer first.
+
+It has been tested in Chrome on a Mac. Edge works the same way. Safari and Firefox take a slower path to
+the camera that has not been tested yet.

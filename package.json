@@ -1,14 +1,14 @@
 {
   "name": "paper-steering-game",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "setup": "node scripts/copy-wasm.mjs",
     "predev": "npm run setup",
     "dev": "vite",
     "prebuild": "npm run setup",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build --base ./",
     "preview": "vite preview",
     "test": "vitest run"
   },

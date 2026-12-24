@@ -1,7 +1,9 @@
-import type { HandsIn, HandsOut, Point, TrackerIn, TrackerOut, Tracking } from './vision/types';
+import type { FaceIn, FaceOut, HandsIn, HandsOut, Point, TrackerIn, TrackerOut, Tracking } from './vision/types';
 
 const HAND_MODEL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const FACE_MODEL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
 export interface Reading {
   /** When the camera frame was grabbed. */
@@ -16,8 +18,8 @@ export interface Reading {
 type FrameReader = new (options: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream<VideoFrame> };
 
 /**
- * Runs the webcam and two workers: one follows the object on every frame, the other
- * finds the hands as often as it can. Neither waits for the other or for the 3D scene.
+ * Runs the webcam and three workers: one follows the object on every frame, one finds the
+ * hands as often as it can, and one glances at the mouth. None waits for the others or for the 3D scene.
  */
 export class ObjectCamera {
   handsAvailable = false;
@@ -25,10 +27,12 @@ export class ObjectCamera {
   private waiting = 0;
   private readonly video: HTMLVideoElement;
   private readonly onReading: (reading: Reading) => void;
+  private readonly onMouth: (open: number | null, time: number) => void;
 
-  constructor(video: HTMLVideoElement, onReading: (reading: Reading) => void) {
+  constructor(video: HTMLVideoElement, onReading: (reading: Reading) => void, onMouth: (open: number | null, time: number) => void) {
     this.video = video;
     this.onReading = onReading;
+    this.onMouth = onMouth;
   }
 
   async start(): Promise<void> {
@@ -61,11 +65,15 @@ export class ObjectCamera {
   private startWorkers(): Promise<Worker> {
     const tracker = new Worker(new URL('./vision/trackerWorker.ts', import.meta.url), { type: 'module' });
     const hands = new Worker(new URL('./vision/handsWorker.ts', import.meta.url), { type: 'module' });
-    const link = new MessageChannel();
+    const face = new Worker(new URL('./vision/faceWorker.ts', import.meta.url), { type: 'module' });
+    const link = new MessageChannel(), faceLink = new MessageChannel();
+    const wasmPath = new URL('wasm', document.baseURI).href;
+    face.onmessage = ({ data }: MessageEvent<FaceOut>) => this.onMouth(data.mouth, data.time);
     return new Promise((resolve, reject) => {
       tracker.onerror = hands.onerror = (event) => {
         tracker.terminate();
         hands.terminate();
+        face.terminate();
         this.tracker = null;
         reject(new Error(`Tracking could not start. ${event.message ?? ''}`));
       };
@@ -75,11 +83,13 @@ export class ObjectCamera {
       };
       hands.onmessage = ({ data }: MessageEvent<HandsOut>) => {
         this.handsAvailable = data.hands;
+        // The mouth can wait until steering is ready.
+        face.postMessage({ type: 'init', tracker: faceLink.port2, wasmPath, modelUrl: FACE_MODEL } satisfies FaceIn, [faceLink.port2]);
         resolve(tracker);
       };
-      tracker.postMessage({ type: 'init', hands: link.port1, pageOrigin: performance.timeOrigin } satisfies TrackerIn, [link.port1]);
+      tracker.postMessage({ type: 'init', hands: link.port1, face: faceLink.port1, pageOrigin: performance.timeOrigin } satisfies TrackerIn, [link.port1, faceLink.port1]);
       hands.postMessage({
-        type: 'init', tracker: link.port2, wasmPath: new URL('wasm', document.baseURI).href, modelUrl: HAND_MODEL,
+        type: 'init', tracker: link.port2, wasmPath, modelUrl: HAND_MODEL,
       } satisfies HandsIn, [link.port2]);
     });
   }

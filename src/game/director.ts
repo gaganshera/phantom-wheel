@@ -43,7 +43,7 @@ export class Director {
   private pose(view: View, car: Car, at: Spot, roll: number, time: number): Pose {
     if (view === 'chase') {
       const eye = this.place(car.s - 6.9, this.across), look = this.place(car.s + 12, this.across * 0.9);
-      const ground = Math.max(clearance(this.across, car.s - 6.9), at.y - 0.4);
+      const ground = Math.max(clearance(this.across, car.s - 6.9), at.y - 0.4 + car.lift * 0.12);
       return {
         eye: new THREE.Vector3(eye.x, ground + 2.35, eye.z), look: new THREE.Vector3(look.x, look.y + 1, look.z),
         fov: 54 + (car.speed / CAR.topSpeed) * 11 + (car.boost > 0 ? 6 : 0), roll: -roll * 0.35,

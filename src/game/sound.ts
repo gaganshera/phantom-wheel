@@ -18,18 +18,23 @@ const TAKES = {
   crash: ['crash1', 'crash2', 'crash3'], cone: ['cone1', 'cone2', 'cone3'], bump: ['bump1', 'bump2', 'bump3'],
   star: ['star1', 'star2', 'star3', 'star4', 'star5', 'star6'],
   tank: ['tank'], boost: ['boost'], shift: ['shift'], count: ['count'], go: ['go'], finish: ['finish'],
+  jump: ['jump'], land: ['bump1', 'bump2', 'bump3'],
 } as const;
 export type Effect = keyof typeof TAKES;
 const LEVELS: Record<Effect, number> = {
-  crash: 0.9, cone: 0.75, bump: 0.55, star: 0.3, tank: 0.45, boost: 0.75, shift: 0.16, count: 0.4, go: 0.5, finish: 0.5,
+  crash: 0.9, cone: 0.75, bump: 0.55, star: 0.3, tank: 0.45, boost: 0.75, shift: 0.16, count: 0.4, go: 0.5, finish: 0.5, jump: 0.5, land: 0.6,
 };
+/** Landing is the thud of a bump, played lower. */
+const PITCH: Partial<Record<Effect, number>> = { land: 0.72 };
+/** The steady part of the horn, in seconds, repeated for as long as it is held. */
+const HORN = { from: 0.2, to: 0.5457, level: 0.42 };
 /** How much of each effect goes into the echo. */
 const ECHO: Partial<Record<Effect, number>> = { crash: 0.3, cone: 0.15, star: 0.2, tank: 0.25, boost: 0.2, go: 0.3, finish: 0.35 };
 /** How far everything else steps back, and for how many seconds. */
 const DUCK: Partial<Record<Effect, [number, number]>> = { crash: [0.5, 0.25], tank: [0.75, 0.3], boost: [0.65, 0.25], go: [0.7, 0.3], finish: [0.5, 0.8] };
 
 /** Every recording the mixer needs. */
-export const RECORDINGS: string[] = [...new Set<string>([...UNDER_POWER, ...COASTING, ...Object.values(TAKES).flat(), 'wind', 'tyres'])];
+export const RECORDINGS: string[] = [...new Set<string>([...UNDER_POWER, ...COASTING, ...Object.values(TAKES).flat(), 'wind', 'tyres', 'rain', 'horn'])];
 
 /** `from` skips a quiet opening, in seconds, so the song gets going as the race starts. */
 export interface Song { file: string; title: string; from?: number }
@@ -74,6 +79,8 @@ export interface Moment {
   climb: number;
   boosting: boolean;
   onRoad: boolean;
+  /** Strength of the rain where the car is, 0 to 1. */
+  rain: number;
   /** 0 to 1 while waiting at the start with the engine running. */
   revving: number;
   /** Overall loudness of the driving sounds, 0 to 1. */
@@ -100,7 +107,7 @@ export class Mixer {
   private readonly tone: BiquadFilterNode;
   private readonly clutch: GainNode;
   private readonly rivals: (Loop & { pan: StereoPannerNode })[];
-  private readonly wind; private readonly grass; private readonly tyres; private readonly jet; private readonly sea;
+  private readonly wind; private readonly grass; private readonly tyres; private readonly jet; private readonly sea; private readonly rain;
   private readonly context: BaseAudioContext;
   private readonly recordings: ReadonlyMap<string, AudioBuffer>;
   private readonly lastTake = new Map<Effect, number>();
@@ -109,6 +116,7 @@ export class Mixer {
   private effort = 0;
   private lastSpeed = 0;
   private lastTime = 0;
+  private horn: AudioBufferSourceNode | null = null;
   private streak = 0;
   private lastStar = -Infinity;
 
@@ -160,6 +168,7 @@ export class Mixer {
     this.tyres = air('tyres', 'highpass', 300, 0.3, 0);
     this.jet = air('wind', 'highpass', 500, 0.3, 3, 1.9);
     this.sea = air('wind', 'lowpass', 700, 0.2, 4, 0.6);
+    this.rain = air('rain', 'lowpass', 9000, 0.2, 0);
   }
 
   private loop(name: string, to: AudioNode, at = 0): Loop {
@@ -171,7 +180,7 @@ export class Mixer {
   }
 
   /** Call once per picture. */
-  update({ speed, steer, climb, boosting, onRoad, revving, level, rivals }: Moment) {
+  update({ speed, steer, climb, boosting, onRoad, revving, level, rivals, rain }: Moment) {
     const now = this.context.currentTime;
     const ease = (param: AudioParam, value: number, seconds = 0.05) => param.setTargetAtTime(value, now, seconds);
     const pace = Math.min(1, speed / CAR.topSpeed);
@@ -216,6 +225,9 @@ export class Mixer {
     ease(this.tyres.gain.gain, 0.3 * sliding * pace, 0.09);
     ease(this.tyres.source.playbackRate, 0.86 + sliding * 0.14, 0.1);
     ease(this.jet.gain.gain, boosting ? 0.9 : 0, boosting ? 0.06 : 0.25);
+    ease(this.rain.gain.gain, rain * 0.75, 0.4);
+    // Under a roof only the low part of it is left.
+    ease(this.rain.filter.frequency, 900 + 8000 * rain, 0.3);
     ease(this.sea.gain.gain, 0.35 + 0.2 * Math.sin(now * 0.8), 0.3);
 
     const near = [...rivals].sort((a, b) => Math.abs(a.ahead) - Math.abs(b.ahead));
@@ -232,6 +244,23 @@ export class Mixer {
     ease(this.drive.gain, level * DRIVE_LEVEL, 0.12);
   }
 
+  /** Sounds the horn until it is let go, when it rings out by itself. */
+  honk(on: boolean) {
+    if (on === (this.horn !== null)) return;
+    if (this.horn) {
+      this.horn.loop = false;
+      this.horn = null;
+      return;
+    }
+    const buffer = this.recordings.get('horn');
+    if (!buffer) return;
+    this.horn = new AudioBufferSourceNode(this.context, { buffer, loop: true, loopStart: HORN.from, loopEnd: HORN.to });
+    const gain = new GainNode(this.context, { gain: HORN.level });
+    this.horn.connect(gain).connect(this.dry);
+    gain.connect(new GainNode(this.context, { gain: 0.25 })).connect(this.wet);
+    this.horn.start();
+  }
+
   play(name: Effect) {
     const now = this.context.currentTime, takes = TAKES[name];
     let take = 0;
@@ -246,7 +275,7 @@ export class Mixer {
       this.lastTake.set(name, take);
     }
     const source = new AudioBufferSourceNode(this.context, { buffer: this.recordings.get(takes[take]) ?? null });
-    if (takes.length > 1 && name !== 'star') source.playbackRate.value = 0.95 + Math.random() * 0.1;
+    if (takes.length > 1 && name !== 'star') source.playbackRate.value = (0.95 + Math.random() * 0.1) * (PITCH[name] ?? 1);
     const dip = DUCK[name];
     if (dip) {
       for (const { gain } of [this.duck, this.music]) {
@@ -410,6 +439,10 @@ export class Sound {
 
   update(moment: Moment) {
     if (!document.hidden) this.mixer?.update(moment);
+  }
+
+  honk(on: boolean) {
+    this.mixer?.honk(on && !document.hidden);
   }
 
   play(name: Effect) {

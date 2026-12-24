@@ -20,6 +20,8 @@ interface Puff {
 /** Many small see-through pictures drawn in one go. */
 class Particles {
   readonly mesh: THREE.Mesh;
+  /** How bright the surroundings are. Glowing particles ignore it. */
+  readonly light = { value: 1 };
   private readonly at: THREE.InstancedBufferAttribute;
   private readonly line: THREE.InstancedBufferAttribute;
   private readonly look: THREE.InstancedBufferAttribute;
@@ -42,7 +44,7 @@ class Particles {
     g.instanceCount = 0;
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: glowing ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { puff: { value: smokePuff() }, glowing: { value: glowing ? 1 : 0 } },
+      uniforms: { puff: { value: smokePuff() }, glowing: { value: glowing ? 1 : 0 }, light: this.light },
       vertexShader: `attribute vec3 at, line; attribute vec4 look; attribute vec2 shape; varying vec2 vUv; varying vec4 vLook;
         void main() {
           vUv = uv; vLook = look;
@@ -56,11 +58,11 @@ class Particles {
           }
           gl_Position = projectionMatrix * vec4(c, 1.0);
         }`,
-      fragmentShader: `uniform sampler2D puff; uniform float glowing; varying vec2 vUv; varying vec4 vLook;
+      fragmentShader: `uniform sampler2D puff; uniform float glowing, light; varying vec2 vUv; varying vec4 vLook;
         void main() {
           vec2 p = vUv * 2.0 - 1.0;
           float a = mix(texture2D(puff, vUv).a, max(1.0 - p.x * p.x, 0.0) * max(1.0 - p.y * p.y, 0.0), glowing);
-          gl_FragColor = vec4(vLook.rgb, vLook.a * a);
+          gl_FragColor = vec4(vLook.rgb * light, vLook.a * a);
         }`,
     }));
     this.mesh.frustumCulled = false;
@@ -140,7 +142,7 @@ class SkidMarks {
   }
 }
 
-const SMOKE = new THREE.Color(0xcfc4bd), DUST = new THREE.Color(0xc7a679), SPLINTER = new THREE.Color(0x8a6a4c);
+const SMOKE = new THREE.Color(0xcfc4bd), DUST = new THREE.Color(0xc7a679), SPLINTER = new THREE.Color(0x8a6a4c), SPRAY = new THREE.Color(0xc9d3dc);
 const SPARK = new THREE.Color(9, 4.2, 1.1), AIR = new THREE.Color(1.5, 1.7, 2.1);
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -156,6 +158,8 @@ export interface Motion {
   boosting: boolean;
   /** Rubbing along the guard rail on the left. */
   scraping: boolean;
+  /** 0 to 1: water on the road. */
+  wet: number;
 }
 
 /** Smoke, dust, sparks, tyre marks and rushing air. */
@@ -164,7 +168,7 @@ export class Effects {
   private readonly soft = new Particles(220, false);
   private readonly bright = new Particles(160, true);
   private readonly marks = new SkidMarks();
-  private readonly due = { smoke: 0, dust: 0, spark: 0, air: 0 };
+  private readonly due = { smoke: 0, dust: 0, spark: 0, air: 0, spray: 0 };
 
   constructor() {
     this.group.add(this.marks.mesh, this.soft.mesh, this.bright.mesh);
@@ -197,8 +201,23 @@ export class Effects {
     });
   }
 
+  /** Water thrown up by the tyres. Also used for rivals. */
+  spray(at: Motion['at'], amount: number, speed: number) {
+    const side = Math.random() < 0.5 ? -0.85 : 0.85;
+    this.soft.emit({
+      at: Effects.from(at, side, 0.2, -1.7), velocity: Effects.push(at, side * between(0.1, 1), between(0.6, 2), speed * between(0.72, 0.9)),
+      size: 0.35, grow: between(2, 3.4), life: between(0.3, 0.6), color: SPRAY, alpha: 0.2 * amount, drag: 1.5,
+    });
+  }
+
+  /** How bright daylight is on smoke and dust, 0 to 1. */
+  set daylight(amount: number) {
+    this.soft.light.value = amount;
+  }
+
   update(motion: Motion, dt: number) {
-    const { at, speed, sliding, launching, onRoad, boosting, scraping } = motion;
+    const { at, speed, sliding, launching, onRoad, boosting, scraping, wet } = motion;
+    for (let i = this.count('spray', wet > 0.5 && speed > 8 ? speed * 1.3 : 0, dt); i > 0; i--) this.spray(at, wet, speed);
     const slip = Math.max(sliding, launching);
     for (let i = this.count('smoke', onRoad && slip > 0.1 ? 30 + 60 * slip : 0, dt); i > 0; i--) this.smoke(at, slip, speed);
     const across = { x: Math.cos(at.heading), z: Math.sin(at.heading) };

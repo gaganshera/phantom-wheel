@@ -5,16 +5,22 @@ import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { CAR, type Car } from './car';
-import { CarModel } from './carModel';
+import { CarModel, createGhost, type Reflections } from './carModel';
 import { Coast } from './coast';
 import { Confetti } from './confetti';
 import { Director, type View } from './director';
+import type { Moment } from './ghost';
 import type { Race } from './race';
 import { RaceView } from './raceView';
 import { wind } from './plants';
 import { heightAt, Road } from './road';
-import { createMountains, createSea, createSky, installHaze, SUN } from './sky';
+import { smooth } from './noise';
+import { PLACES } from './places';
+import { Rain } from './rain';
+import { createMountains, createSea, createSky, installHaze } from './sky';
+import { applyLook, SKIES, type Sky, type SkyName, sunDirection } from './skies';
 import { Effects, type Motion } from './effects';
+import { Landmarks } from './landmarks';
 import { Sharpness } from './sharpness';
 import { softDot } from './textures';
 
@@ -50,15 +56,15 @@ class ScenePass extends Pass {
 
 /** Darkens the corners and warms the picture slightly. */
 const GRADE = {
-  uniforms: { tDiffuse: { value: null } },
+  uniforms: { tDiffuse: { value: null }, vivid: { value: 1.12 } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float vivid; varying vec2 vUv;
     void main() {
       vec3 c = texture2D(tDiffuse, vUv).rgb;
       vec2 p = vUv - 0.5;
       c *= 1.0 - smoothstep(0.18, 0.75, dot(p, p) * 1.6) * 0.55;
       float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      gl_FragColor = vec4(max(mix(vec3(grey), c, 1.12), 0.0), 1.0);
+      gl_FragColor = vec4(max(mix(vec3(grey), c, vivid), 0.0), 1.0);
     }`,
 };
 
@@ -69,10 +75,23 @@ export class Scene {
   private readonly camera = new THREE.PerspectiveCamera(56, 1, 0.2, 1200);
   private readonly road = new Road();
   private readonly coast: Coast;
+  private readonly landmarks: Landmarks;
   private readonly sky: THREE.Mesh;
   private readonly mountains: THREE.Group;
   private readonly sea: ReturnType<typeof createSea>;
-  private readonly sun = new THREE.DirectionalLight(0xffb877, 5.4);
+  private readonly sun = new THREE.DirectionalLight();
+  private readonly ambient = new THREE.HemisphereLight();
+  private readonly fog = new THREE.FogExp2(0xffffff, 0.0026);
+  private readonly headlight = new THREE.SpotLight(0xffe2b8, 0, 110, 0.42, 0.9, 0.5);
+  private readonly rain = new Rain();
+  private readonly grade = new ShaderPass(GRADE);
+  private readonly pmrem: THREE.PMREMGenerator;
+  private readonly skyOnly = new THREE.Scene();
+  private readonly nearby = surroundings();
+  private readonly reflections: Reflections;
+  private light: Sky = SKIES.evening;
+  /** Strength of the rain where the car is, 0 to 1. */
+  rainfall = 0;
   private readonly model: CarModel;
   private readonly raceView: RaceView;
   private readonly flames: THREE.Group[] = [];
@@ -80,6 +99,9 @@ export class Scene {
   private readonly effects = new Effects();
   private readonly confetti = new Confetti();
   private readonly director = new Director(this.camera, (s, offset) => this.place(s, offset));
+  private readonly ghost = createGhost();
+  /** How far the springs are pressed together after a landing, in metres. */
+  private squash = 0;
   private shaking = 0;
   private lastSpeed = 0;
   /** Smoothed gain in speed, m/s². Below 0 is slowing. */
@@ -93,22 +115,16 @@ export class Scene {
     installHaze();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
-    this.scene.fog = new THREE.FogExp2(0xffffff, 0.0026);
+    this.scene.fog = this.fog;
 
     this.sky = createSky();
     this.mountains = createMountains();
     this.sea = createSea();
-    const skyOnly = new THREE.Scene();
-    skyOnly.add(this.sky);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(skyOnly, 0.01, 0.1, 1000).texture;
-    // Cars also reflect the dark road below them and the trees along the horizon, which gives the paint its shape.
-    skyOnly.add(...surroundings());
-    const reflections = pmrem.fromScene(skyOnly, 0.004, 0.1, 1000).texture;
-    this.model = new CarModel(0xb00d05, reflections);
-    pmrem.dispose();
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.reflections = { value: new THREE.Texture() };
+    this.reflect();
+    this.model = new CarModel(0xb00d05, this.reflections);
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -117,9 +133,13 @@ export class Scene {
     Object.assign(this.sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 260 });
 
     this.coast = new Coast(this.road);
-    this.scene.add(this.sky, this.mountains, this.sea.mesh, this.coast.group, this.model.car,
-      new THREE.HemisphereLight(0xc4c8e0, 0x8a6a42, 1.45), this.sun, this.sun.target);
-    this.raceView = new RaceView((s, offset) => this.place(s, offset), reflections);
+    this.landmarks = new Landmarks(this.road);
+    this.scene.add(this.sky, this.mountains, this.sea.mesh, this.coast.group, this.landmarks.group, this.model.car,
+      this.ambient, this.sun, this.sun.target, this.rain.mesh);
+    this.headlight.position.set(0, 2.6, -1); // higher than the real lamps, so it reaches along the road
+    this.headlight.target.position.set(0, -0.6, -24);
+    this.model.car.add(this.headlight, this.headlight.target);
+    this.raceView = new RaceView((s, offset) => this.place(s, offset), this.reflections);
     this.scene.add(this.raceView.group);
     for (const side of [-1, 1]) {
       const flame = new THREE.Group();
@@ -135,7 +155,8 @@ export class Scene {
     );
     this.glow.position.set(0, 0.05, 2.9);
     this.model.car.add(this.glow);
-    this.scene.add(this.effects.group, this.confetti.mesh);
+    this.ghost.car.visible = false;
+    this.scene.add(this.effects.group, this.confetti.mesh, this.ghost.car);
 
     this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
     this.composer.addPass(new ScenePass(this.scene, this.camera));
@@ -143,10 +164,61 @@ export class Scene {
     const setBloomSize = bloom.setSize.bind(bloom);
     bloom.setSize = (w, h) => setBloomSize(w / 2, h / 2); // a glow is soft anyway
     this.composer.addPass(bloom);
-    this.composer.addPass(new ShaderPass(GRADE));
+    this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
+    this.setSky('evening');
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    // Gets the materials ready for headlights while the menu is up, so the first dark race starts smoothly.
+    window.setTimeout(() => {
+      const { visible } = this.headlight;
+      this.headlight.visible = this.rain.mesh.visible = true;
+      void this.renderer.compileAsync(this.scene, this.camera);
+      this.headlight.visible = visible;
+    }, 1500);
+  }
+
+  /** Changes the time of day and the weather. */
+  setSky(name: SkyName) {
+    const sky: Sky = SKIES[name];
+    if (sky !== this.light) {
+      applyLook(sky);
+      this.reflect();
+    }
+    this.light = sky;
+    this.sun.color.set(sky.sun);
+    this.sun.intensity = sky.sunLevel;
+    this.ambient.color.set(sky.above);
+    this.ambient.groundColor.set(sky.below);
+    this.ambient.intensity = sky.ambient;
+    this.fog.density = sky.haze;
+    this.scene.environmentIntensity = sky.reflections;
+    this.renderer.toneMappingExposure = sky.exposure;
+    this.grade.uniforms.vivid.value = sky.vivid;
+    this.headlight.intensity = sky.dark * 52;
+    this.headlight.visible = sky.dark > 0; // even an unlit lamp takes time to draw
+    this.landmarks.dark(sky.dark);
+    this.raceView.dark(sky.dark);
+    this.effects.daylight = Math.min(1, 0.1 + 0.9 * (sky.ambient * 0.35 + sky.sunLevel * 0.12) * (1 - sky.dark * 0.7));
+    return sky.name;
+  }
+
+  /** Takes a new picture of the sky for everything shiny. */
+  private reflect() {
+    const old = this.reflections.value, oldSky = this.scene.environment;
+    this.sky.position.set(0, 0, 0);
+    this.skyOnly.add(this.sky);
+    this.scene.environment = this.pmrem.fromScene(this.skyOnly, 0.01, 0.1, 1000).texture;
+    // Cars also reflect the dark road below them and the trees along the horizon, which gives the paint its shape.
+    this.skyOnly.add(...this.nearby);
+    this.reflections.value = this.pmrem.fromScene(this.skyOnly, 0.004, 0.1, 1000).texture;
+    this.skyOnly.remove(...this.nearby);
+    this.scene.add(this.sky);
+    this.scene.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.material.envMap === old) o.material.envMap = this.reflections.value;
+    });
+    old.dispose();
+    oldSky?.dispose();
   }
 
   private resize() {
@@ -185,6 +257,24 @@ export class Scene {
     this.effects.hit(kind, this.lastAt, car.speed, side);
   }
 
+  /** The car is back on the road after a jump. */
+  land(car: Car) {
+    this.squash = 0.13;
+    this.shaking = Math.max(this.shaking, 0.3);
+    for (let i = 0; i < 12; i++) this.effects.smoke(this.lastAt, 0.35, car.speed);
+  }
+
+  /** Shows where an earlier run was at this moment, or nothing. */
+  showGhost(moment: Moment | null, car: Car) {
+    this.ghost.car.visible = moment !== null;
+    if (!moment) return;
+    const p = this.place(moment.s, moment.offset);
+    this.ghost.car.position.set(p.x, p.y + 0.03 + moment.lift, p.z);
+    this.ghost.car.rotation.set(slopeAt(moment.s), -(p.heading + moment.angle), 0, 'YXZ');
+    // Fades out where it would cover the player's own car.
+    this.ghost.strength.value = 0.12 + 0.88 * smooth(2.5, 9, Math.hypot(moment.s - car.s, (moment.offset - car.offset) * 3));
+  }
+
   private showEffects(car: Car, steer: number, at: Motion['at'], race: Race | null, dt: number, showcase: boolean) {
     const gain = dt > 0 ? (car.speed - this.lastSpeed) / dt : 0;
     this.lastSpeed = car.speed;
@@ -192,13 +282,17 @@ export class Scene {
     this.lastAt = { ...at, heading: at.heading + car.angle };
     const start = race && race.time < 1.5 && !showcase ? 1 - race.time / 1.5 : 0;
     this.effects.update({
-      at: this.lastAt, speed: car.speed, onRoad: car.onRoad, boosting: car.boost > 0,
-      sliding: showcase || !car.onRoad ? 0 : Math.max(0, Math.abs(steer) - 0.6) / 0.4 * Math.min(1, car.speed / 25),
-      launching: car.speed > 0.5 ? start : 0,
-      scraping: car.offset <= -CAR.railLimit + 0.03,
+      at: this.lastAt, speed: car.speed, onRoad: car.onRoad || car.flying, boosting: car.boost > 0,
+      sliding: showcase || !car.onRoad || car.flying ? 0 : Math.max(0, Math.abs(steer) - 0.6) / 0.4 * Math.min(1, car.speed / 25),
+      launching: car.speed > 0.5 && !car.flying ? start : 0,
+      scraping: car.offset <= -CAR.railLimit + 0.03, wet: car.flying ? 0 : this.light.wet,
     }, dt);
     if (start > 0 && race) for (const rival of race.rivals) {
       if (rival.speed > 0.5 && Math.random() < dt * 30) this.effects.smoke(this.place(rival.s, rival.offset), start, rival.speed);
+    }
+    if (this.light.wet > 0.5 && race && !showcase) for (const rival of race.rivals) {
+      const near = Math.abs(rival.s - car.s) < 60;
+      if (near && rival.speed > 8 && Math.random() < dt * 22) this.effects.spray(this.place(rival.s, rival.offset), 0.8, rival.speed);
     }
     this.model.brake(!showcase && this.push < -4, dt);
     // Leans back when pulling away and dips when slowing.
@@ -212,16 +306,18 @@ export class Scene {
     this.time += dt;
     wind.value = this.sea.time.value = this.time;
     this.coast.update(car.s);
+    this.landmarks.update(car.s, this.time);
     this.raceView.update(race, car.s, this.time);
 
     const { car: model, sprung } = this.model;
     const at = this.place(car.s, car.offset);
-    model.position.set(at.x, at.y + 0.03, at.z);
-    const slope = Math.atan((heightAt(car.s + 1.4) - heightAt(car.s - 1.4)) / 2.8);
-    model.rotation.set(slope, -(at.heading + car.angle), 0, 'YXZ');
+    model.position.set(at.x, at.y + 0.03 + car.lift, at.z);
+    this.model.hover(car.lift);
+    model.rotation.set(slopeAt(car.s) + car.rise * 0.018, -(at.heading + car.angle), 0, 'YXZ');
     this.roll += (steer * 0.055 * Math.min(1, car.speed / 12) - this.roll) * Math.min(1, dt * 8);
     sprung.rotation.z = this.roll;
-    sprung.position.y = car.onRoad ? Math.sin(car.s * 0.9) * 0.004 : Math.sin(car.s * 2.4) * 0.03;
+    this.squash *= Math.exp(-dt * 9);
+    sprung.position.y = (car.flying ? 0.05 : -this.squash) + (car.onRoad ? Math.sin(car.s * 0.9) * 0.004 : Math.sin(car.s * 2.4) * 0.03);
     this.model.steer(-steer * 0.42);
     this.model.roll(car.speed * dt);
     this.showEffects(car, steer, at, race, dt, showcase);
@@ -234,7 +330,7 @@ export class Scene {
     (this.glow.material as THREE.MeshBasicMaterial).opacity = Math.min(1, car.boost * 2) * (0.75 + 0.25 * Math.sin(this.time * 61));
 
     this.confetti.update(at, dt);
-    this.director.update(car, at, this.roll, real, this.time);
+    this.director.update(car, { ...at, y: at.y + car.lift * 0.5 }, this.roll, real, this.time);
     if (this.shaking > 0.01 && !showcase) {
       this.camera.position.x += Math.sin(this.time * 71) * this.shaking * 0.22;
       this.camera.position.y += Math.sin(this.time * 93) * this.shaking * 0.16;
@@ -249,10 +345,18 @@ export class Scene {
     this.sea.mesh.position.z = eye.z;
     const ahead = this.place(car.s + 22, 0);
     this.sun.target.position.set(ahead.x, ahead.y, ahead.z);
-    this.sun.position.copy(this.sun.target.position).addScaledVector(SUN, 130);
+    this.sun.position.copy(this.sun.target.position).addScaledVector(sunDirection(this.light), 130);
+    // Dry under the gallery's roof.
+    const roof = smooth(PLACES.gallery.from - 2, PLACES.gallery.from + 9, car.s) * smooth(PLACES.gallery.to + 6, PLACES.gallery.to - 3, car.s);
+    const raining = this.light.wet > 0.5 ? this.light.wet : 0;
+    this.rainfall = raining * (1 - roof * 0.75);
+    this.rain.update(eye, dt, raining, roof);
     this.composer.render(dt);
   }
 }
+
+/** Steepness of the road in radians. */
+const slopeAt = (s: number) => Math.atan((heightAt(s + 1.4) - heightAt(s - 1.4)) / 2.8);
 
 /** One layer of an exhaust flame: a tapering tube that fades towards its tip. */
 function flameLayer(radius: number, length: number, color: THREE.Color) {

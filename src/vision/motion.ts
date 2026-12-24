@@ -5,8 +5,8 @@
  */
 import type { Point } from './types';
 
-/** An upright or turned box in the picture to look for detail in. `held` marks the hands, which surely move with the object. */
-export interface Patchwork { center: Point; angle: number; halfW: number; halfH: number; held: boolean }
+/** An upright or turned box in the picture to look for detail in. `held` marks the hands, which surely move with the object. `unsure` marks what may be only background: it is compared with the hands, never followed. */
+export interface Patchwork { center: Point; angle: number; halfW: number; halfH: number; held: boolean; unsure?: boolean }
 /** Movement since the last picture: a turn and a stretch about `about`, then a shift. */
 export interface Motion { turn: number; stretch: number; about: Point; shift: Point; /** Share of patches that agree. */ agree: number; /** How widely the patches are spread, in pixels: a wide spread tells a turn more surely. */ spread: number }
 
@@ -54,12 +54,12 @@ export class MotionTracker {
     const now = pyramid(lum, w, h), last = this.last;
     this.last = now;
     if (!last || last[0].w !== w || last[0].h !== h || !areas.length) return null;
-    const pairs: Pair[] = [];
+    const all: Pair[] = [];
     for (const { x, y, weight } of this.details(last[0], areas)) {
       const from = { x, y }, to = this.match(last, now, from, guess(from));
-      if (to) pairs.push({ from, to, weight });
+      if (to) all.push({ from, to, weight });
     }
-    const held = pairs.filter((p) => p.weight > 1), between = pairs.filter((p) => p.weight === 1);
+    const pairs = all.filter((p) => p.weight >= 1), held = all.filter((p) => p.weight > 1), between = all.filter((p) => p.weight <= 1);
     const hands = held.length < 8 ? null : agreeOn(held);
     // One hand alone is too small to tell a turn by, so it needs the object's help.
     if (!hands || hands.agree < 0.5 || areas.filter((area) => area.held).length < 2) {
@@ -81,7 +81,7 @@ export class MotionTracker {
   private details(level: Level, areas: Patchwork[]) {
     const { data, w, h } = level, best = new Map<number, { x: number; y: number; score: number; weight: number }>();
     const edge = REACH + 3;
-    for (const { center, angle, halfW, halfH, held } of areas) {
+    for (const { center, angle, halfW, halfH, held, unsure } of areas) {
       const c = Math.cos(angle), s = Math.sin(angle), bx = Math.abs(halfW * c) + Math.abs(halfH * s), by = Math.abs(halfW * s) + Math.abs(halfH * c);
       const x1 = Math.min(w - edge, center.x + bx), y1 = Math.min(h - edge, center.y + by);
       for (let y = Math.max(edge, Math.ceil(center.y - by)); y < y1; y += 2) for (let x = Math.max(edge, Math.ceil(center.x - bx)); x < x1; x += 2) {
@@ -96,10 +96,12 @@ export class MotionTracker {
         const score = (xx + yy) / 2 - Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
         if (score < 40) continue;
         const cell = Math.floor(y / CELL) * 1000 + Math.floor(x / CELL), known = best.get(cell);
-        if (!known || (held && known.weight === 1) || (score > known.score && held === known.weight > 1)) best.set(cell, { x, y, score, weight: held ? 3 : 1 });
+        if (!known || (held && known.weight <= 1) || (score > known.score && held === known.weight > 1)) best.set(cell, { x, y, score, weight: held ? 3 : unsure ? 0.5 : 1 });
       }
     }
-    return [...best.values()].sort((a, b) => b.score * b.weight - a.score * a.weight).slice(0, 90);
+    const found = [...best.values()].sort((a, b) => b.score * b.weight - a.score * a.weight);
+    // Bold clothes must not crowd out the finer detail of the hands.
+    return [...found.filter((spot) => spot.weight >= 1).slice(0, 90), ...found.filter((spot) => spot.weight < 1).slice(0, 25)];
   }
 
   /** Finds where a patch went, from the coarsest copy to the finest. */

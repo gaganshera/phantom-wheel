@@ -18,6 +18,10 @@ export const TUNING = {
   maxLeadMs: 90,
   /** How much bigger the object must look to count as pushed forward. */
   push: 1.17,
+  /** Heights are in hand widths, so they mean the same near the camera and far from it. */
+  lift: { height: 0.85, within: 330, rise: 0.8 },
+  /** How quickly the height the player normally holds it at follows them, in ms. */
+  settleMs: 4000,
   /** How much the paper may wander while calibrating. */
   steady: 5 * DEG,
 };
@@ -146,5 +150,66 @@ export class PushDetector {
     if (!this.armed || this.since === null || time - this.since < 50) return false;
     this.armed = false;
     return true;
+  }
+}
+
+/** Spots the object being lifted quickly, which jumps. */
+export class LiftDetector {
+  /** Where the player normally holds it. */
+  private usual: number | null = null;
+  private now = 0;
+  private startedAt = 0;
+  private at = -Infinity;
+  private recent: { time: number; height: number }[] = [];
+  private armed = true;
+  private pushedAt = -Infinity;
+
+  /** Returns true once, at the moment of a lift. */
+  update({ level, hand, closeness }: { level: number; hand: number; closeness: number }, time: number): boolean {
+    const dt = time - this.at;
+    this.at = time;
+    if (this.usual === null || dt > 500) {
+      this.usual = this.now = level;
+      this.startedAt = time;
+      this.recent = [];
+      this.armed = true;
+    }
+    this.now += (level - this.now) * Math.min(1, dt / 35);
+    const height = (this.now - this.usual) / Math.max(0.03, hand);
+    // Slow enough that bringing it back up after a short dip is not mistaken for a lift.
+    const settle = time - this.startedAt < 1200 ? 300 : TUNING.settleMs;
+    this.usual += (this.now - this.usual) * Math.min(1, dt / settle);
+    this.recent = this.recent.filter((entry) => time - entry.time < TUNING.lift.within);
+    const lowest = this.recent.reduce((least, entry) => Math.min(least, entry.height), height);
+    this.recent.push({ time, height });
+
+    // Pushing forward also moves the object in the picture, so it must not jump.
+    if (closeness > 1.1) this.pushedAt = time;
+    const pushing = time - this.pushedAt < 350;
+    if (height < 0.35) this.armed = true;
+    const jump = this.armed && !pushing && height > TUNING.lift.height && height - lowest > TUNING.lift.rise;
+    if (jump) this.armed = false;
+    return jump;
+  }
+
+  reset() {
+    this.usual = null;
+  }
+}
+
+/** Decides when an open mouth means the horn, and not talking. */
+export class MouthHorn {
+  private openSince: number | null = null;
+  private sounding = false;
+
+  update(mouth: number, time: number): boolean {
+    if (mouth < 0.32) {
+      this.openSince = null;
+      this.sounding = false;
+    } else if (mouth > 0.5) {
+      this.openSince ??= time;
+      if (time - this.openSince >= 90) this.sounding = true;
+    }
+    return this.sounding;
   }
 }

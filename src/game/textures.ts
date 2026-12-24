@@ -273,3 +273,152 @@ export function plate() {
   });
   return finish(new THREE.CanvasTexture(g.canvas));
 }
+
+/** Blocks of pale stone, 4 m across. `rough` leaves the blocks uneven, as on an old wall. */
+export function stone(rough = 1) {
+  const S = 512;
+  const g = paint(S, S, (g) => {
+    g.fillStyle = '#8b7d6a';
+    g.fillRect(0, 0, S, S);
+    const random = randomFrom(21);
+    for (let row = 0; row < 8; row++) {
+      let x = -random() * 60;
+      while (x < S) {
+        const w = 60 + random() * 70, v = 176 + random() * 46 * rough;
+        g.fillStyle = `rgb(${v}, ${v * 0.93}, ${v * 0.81})`;
+        g.beginPath();
+        g.roundRect(x + 2, row * 64 + 2, w - 4, 60, 5);
+        g.fill();
+        x += w;
+      }
+    }
+  });
+  const image = g.getImageData(0, 0, S, S);
+  for (let y = 0, p = 0; y < S; y++) for (let x = 0; x < S; x++, p += 4) {
+    const v = 0.72 + 0.5 * fbm(x / 32, y / 32, 4, 16);
+    for (let k = 0; k < 3; k++) image.data[p + k] *= v;
+  }
+  g.putImageData(image, 0, 0);
+  return finish(new THREE.CanvasTexture(g.canvas));
+}
+
+/** The front of a plastered house, and a second picture of which windows are lit after dark. */
+export function facade(floors: number, across: number, seed: number) {
+  const W = 128 * across, H = 128 * floors, random = randomFrom(seed);
+  const wall = paint(W, H, (g) => { g.fillStyle = '#dcdad6'; g.fillRect(0, 0, W, H); });
+  const lamps = paint(W, H, (g) => { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); });
+  const shutter = ['#3f6a78', '#55705a', '#7a4a36'][Math.floor(random() * 3)];
+  const door = Math.floor(random() * across);
+  for (let y = 0; y < floors; y++) for (let x = 0; x < across; x++) {
+    const cx = x * 128 + 64, top = y * 128 + 30, entrance = y === floors - 1 && x === door;
+    const w = entrance ? 44 : 34, h = entrance ? 98 : 58;
+    wall.fillStyle = '#cfc6b4';
+    wall.fillRect(cx - w / 2 - 5, top - 5, w + 10, h + 10);
+    wall.fillStyle = entrance ? '#5b3a28' : '#26313d';
+    wall.fillRect(cx - w / 2, top, w, h);
+    if (entrance) continue;
+    wall.fillStyle = '#e9e4d8';
+    wall.fillRect(cx - 1.5, top, 3, h);
+    wall.fillRect(cx - w / 2, top + h / 2 - 1.5, w, 3);
+    wall.fillStyle = shutter;
+    for (const side of [-1, 1]) wall.fillRect(cx + side * (w / 2 + 13) - 9, top - 2, 18, h + 4);
+    if (random() < 0.7) {
+      lamps.fillStyle = `rgb(255, ${170 + random() * 50}, ${80 + random() * 50})`;
+      lamps.fillRect(cx - w / 2, top, w / 2 - 2, h);
+      lamps.fillRect(cx + 2, top, w / 2 - 2, h);
+    }
+  }
+  const image = wall.getImageData(0, 0, W, H);
+  for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p += 4) {
+    const v = 0.84 + 0.2 * fbm(x / 40, y / 40, 4) - 0.1 * (y / H) ** 6;
+    for (let k = 0; k < 3; k++) image.data[p + k] *= v;
+  }
+  wall.putImageData(image, 0, 0);
+  return { wall: finish(new THREE.CanvasTexture(wall.canvas)), lamps: finish(new THREE.CanvasTexture(lamps.canvas)) };
+}
+
+/** Rows of curved clay tiles. */
+export function roofTiles() {
+  const S = 256;
+  const g = paint(S, S, (g) => {
+    const random = randomFrom(8);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) {
+      const v = 0.78 + random() * 0.34, shade = g.createLinearGradient(x * 16, 0, x * 16 + 16, 0);
+      const tint = (k: number) => `rgb(${196 * v * k}, ${104 * v * k}, ${68 * v * k})`;
+      shade.addColorStop(0, tint(0.5)); shade.addColorStop(0.45, tint(1.1)); shade.addColorStop(1, tint(0.55));
+      g.fillStyle = shade;
+      g.fillRect(x * 16, y * 32, 16, 32);
+      g.fillStyle = 'rgba(40, 16, 10, 0.4)';
+      g.fillRect(x * 16, y * 32 + 28, 16, 4);
+    }
+  });
+  return finish(new THREE.CanvasTexture(g.canvas));
+}
+
+/** One sunflower on its stem. */
+export function sunflower() {
+  const g = paint(128, 256, (g) => {
+    g.strokeStyle = '#4f7a2c';
+    g.lineWidth = 8;
+    g.beginPath();
+    g.moveTo(62, 256);
+    g.quadraticCurveTo(58, 150, 64, 62);
+    g.stroke();
+    for (const [y, side, size] of [[205, 1, 30], [178, -1, 32], [142, 1, 28], [118, -1, 24]]) {
+      g.fillStyle = y % 4 ? '#5d8a33' : '#4b7529';
+      g.beginPath();
+      g.ellipse(62 + side * size, y, size, size * 0.5, side * -0.35, 0, 7);
+      g.fill();
+    }
+    g.translate(64, 58);
+    for (let ring = 0; ring < 2; ring++) for (let i = 0; i < 17; i++) {
+      g.save();
+      g.rotate((i / 17) * Math.PI * 2 + ring * 0.18);
+      g.fillStyle = ring ? '#ffc21c' : '#e89a0c';
+      g.beginPath();
+      g.ellipse(0, -38 + ring * 4, 7.5, 18, 0, 0, 7);
+      g.fill();
+      g.restore();
+    }
+    g.fillStyle = '#4a2a14';
+    g.beginPath();
+    g.arc(0, 0, 24, 0, 7);
+    g.fill();
+    g.fillStyle = '#6d4220';
+    g.beginPath();
+    g.arc(0, 0, 13, 0, 7);
+    g.fill();
+  });
+  return cutOut(g, [120, 130, 40]);
+}
+
+/** A sharp-bend arrow board, pointing right. */
+export function chevron() {
+  const g = paint(128, 128, (g) => {
+    g.fillStyle = '#f5f1e6';
+    g.fillRect(0, 0, 128, 128);
+    g.fillStyle = '#c9301c';
+    for (const x of [6, 62]) {
+      g.beginPath();
+      for (const [a, b] of [[0, 8], [26, 8], [60, 64], [26, 120], [0, 120], [34, 64]]) g.lineTo(x + a, b);
+      g.fill();
+    }
+  });
+  return finish(new THREE.CanvasTexture(g.canvas));
+}
+
+/** How far it is to the finish. */
+export function distanceBoard(text: string) {
+  const g = paint(256, 128, (g) => {
+    g.fillStyle = '#1d4f91';
+    g.fillRect(0, 0, 256, 128);
+    g.strokeStyle = g.fillStyle = '#fbf7ec';
+    g.lineWidth = 6;
+    g.strokeRect(8, 8, 240, 112);
+    g.font = "800 62px 'Saira Variable', system-ui, sans-serif";
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 128, 70);
+  });
+  return finish(new THREE.CanvasTexture(g.canvas));
+}

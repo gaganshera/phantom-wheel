@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createRival } from './carModel';
+import { createRival, type Reflections } from './carModel';
 import { GRID, RACE, RIVALS, type Item, type ItemKind, type Race } from './race';
 import { heightAt, ROAD_HALF_WIDTH } from './road';
-import { banner, checks, stripes } from './textures';
+import { banner, checks, softDot, stripes } from './textures';
 
 type Place = (s: number, offset: number) => { x: number; y: number; z: number; heading: number };
 
@@ -21,12 +21,17 @@ export class RaceView {
   private readonly looks: Record<ItemKind, Look>;
   private readonly rivals: THREE.Group[];
   private readonly lamps: THREE.MeshStandardMaterial[] = [];
+  private readonly boards: THREE.MeshStandardMaterial[] = [];
+  /** Light on the road ahead of each rival. */
+  private readonly beam = new THREE.MeshBasicMaterial({ map: softDot(), color: 0xffdca8, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   private readonly place: Place;
   private readonly dummy = new THREE.Object3D();
 
-  constructor(place: Place, reflections: THREE.Texture) {
+  constructor(place: Place, reflections: Reflections) {
     this.place = place;
     this.rivals = RIVALS.map(({ paint }) => createRival(paint, reflections));
+    const pool = new THREE.PlaneGeometry(4.6, 15).rotateX(-Math.PI / 2).translate(0, 0.05, -8.5);
+    for (const rival of this.rivals) rival.add(new THREE.Mesh(pool, this.beam));
     const metal = (color: number, glow = 0) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: glow, metalness: 0.55, roughness: 0.28 });
     const matt = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.65 });
 
@@ -130,6 +135,7 @@ export class RaceView {
     const gate = new THREE.Group();
     const dark = new THREE.MeshStandardMaterial({ color: 0x23272f, metalness: 0.6, roughness: 0.4 });
     const board = new THREE.MeshStandardMaterial({ map: banner(text), roughness: 0.6, emissive: 0xffffff, emissiveMap: banner(text), emissiveIntensity: 0.3 });
+    this.boards.push(board);
     const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);
@@ -154,6 +160,12 @@ export class RaceView {
     gate.position.set(p.x, p.y, p.z);
     gate.rotation.y = -p.heading;
     return gate;
+  }
+
+  /** Turns up rivals' headlights and the boards after dark. */
+  dark(amount: number) {
+    this.beam.opacity = amount * 0.34;
+    for (const board of this.boards) board.emissiveIntensity = 0.3 + amount * 0.25;
   }
 
   update(race: Race | null, s: number, time: number) {
@@ -188,7 +200,7 @@ export class RaceView {
     if (since > (pickup ? 0.35 : FLIGHT)) return false;
     const d = this.dummy, away = since > 0 && !pickup ? since : 0;
     const p = this.place(item.s + away * 34, item.offset + away * (item.offset < 0 ? -5 : 5));
-    d.position.set(p.x, p.y + 0.03, p.z);
+    d.position.set(p.x, p.y + 0.03 + (item.up ?? 0), p.z);
     d.rotation.set(0, -p.heading, 0);
     d.scale.setScalar(1);
     if (pickup) {

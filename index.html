@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Paper Steering</title>
+    <meta name="description" content="A racing game you steer in front of your webcam, with bare hands or by tilting a paper or a book." />
+    <meta name="theme-color" content="#0d111b" />
+    <meta property="og:title" content="Paper Steering" />
+    <meta property="og:description" content="Race down the coast, steering with bare hands or with a paper or book in front of your webcam." />
+    <meta property="og:image" content="preview.jpg" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><g transform='rotate(-14 16 16)'><rect x='3' y='7' width='26' height='18' fill='%23fffdf6' stroke='%2327323f' stroke-width='2'/><path d='M7 16h18' stroke='%23e5432d' stroke-width='3'/></g></svg>" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -14,6 +19,7 @@
       <div><strong><b id="place">6</b><small id="ordinal">th</small></strong><span>of 6</span></div>
       <div><strong id="time">0:00.0</strong><span>race time</span></div>
       <div><strong id="stars">0</strong><span>stars</span></div>
+      <div id="rival-ghost" hidden><strong id="gap">0.0</strong><span>to your ghost</span></div>
       <i><b id="bar"></b></i>
     </div>
     <div id="speedo" hidden>
@@ -27,7 +33,7 @@
         <video id="video" muted playsinline></video>
         <canvas id="overlay"></canvas>
       </div>
-      <figcaption id="reading">Looking for your paper</figcaption>
+      <figcaption id="reading">Looking for your hands</figcaption>
     </figure>
 
     <div id="gauge" hidden aria-hidden="true"><div id="sheet"></div></div>
@@ -38,7 +44,7 @@
     <main id="menus" data-screen="home">
       <section id="home">
         <h1 id="logo"><span>Paper</span><span>Steering</span></h1>
-        <p class="lead">Race down the coast by tilting a sheet of paper.</p>
+        <p class="lead">Race down the coast with your hands as the wheel. Hold a paper or a book, or nothing at all.</p>
         <nav>
           <button id="camera">Race with camera</button>
           <button id="keyboard">Race with arrow keys</button>
@@ -53,14 +59,18 @@
       <section id="how" hidden>
         <h2>How to play</h2>
         <ul class="moves">
-          <li><figure class="hold"><i></i></figure><div><h3>Hold</h3><p>Use a sheet of paper, or anything flat, with one hand at each end.</p></div></li>
-          <li><figure class="tilt"><i></i></figure><div><h3>Steer</h3><p>Tilt it like a steering wheel. The car drives itself forward.</p></div></li>
-          <li><figure class="push"><i></i></figure><div><h3>Nitro</h3><p>Push it quickly towards the camera. Blue tanks on the road give you more.</p></div></li>
+          <li><figure class="hold"><i></i></figure><div><h3>Hold</h3><p>Make two fists, together or apart. Or hold a paper or book with a hand at each end.</p></div></li>
+          <li><figure class="tilt"><i></i></figure><div><h3>Steer</h3><p>Turn your hands like a steering wheel. The car drives itself forward.</p></div></li>
+          <li><figure class="push"><i></i></figure><div><h3>Nitro</h3><p>Push both hands quickly towards the camera. Blue tanks give you more.</p></div></li>
+          <li><figure class="lift"><i></i></figure><div><h3>Jump</h3><p>Lift both hands quickly to leap over cones and barriers, or up to high stars.</p></div></li>
+          <li><figure class="mouth"><b></b></figure><div><h3>Horn</h3><p>Open your mouth wide, with your face in the picture. Cars just ahead move over.</p></div></li>
         </ul>
         <p>Stars and a high finish score points. Barriers and cones cost you speed and points.</p>
         <dl class="keys">
           <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Steer</dd></div>
           <div><dt><kbd>Space</kbd></dt><dd>Nitro</dd></div>
+          <div><dt><kbd>↑</kbd></dt><dd>Jump</dd></div>
+          <div><dt><kbd>H</kbd></dt><dd>Horn</dd></div>
           <div><dt><kbd>Esc</kbd></dt><dd>Pause</dd></div>
           <div><dt><kbd>M</kbd></dt><dd>Sound on or off</dd></div>
           <div><dt><kbd>N</kbd></dt><dd>Next song</dd></div>
@@ -70,7 +80,10 @@
 
       <section id="settings" hidden>
         <h2>Settings</h2>
-        <label>Steering sensitivity <input id="sensitivity" type="range" min="0.6" max="1.8" step="0.1" value="1" /></label>
+        <label>Steering sensitivity <input id="sensitivity" type="range" min="0.6" max="1.8" step="0.1" /></label>
+        <div class="choice"><span id="sky-name">Time and weather</span> <button id="sky" aria-describedby="sky-name"></button></div>
+        <div class="choice"><span id="ghost-name">Race your best run</span> <button id="ghost" aria-describedby="ghost-name"></button></div>
+        <div class="choice"><span id="mouth-name">Mouth horn</span> <button id="mouth" aria-describedby="mouth-name"></button></div>
         <label>Effects volume <input id="volume" type="range" min="0" max="1" step="0.05" value="0.7" /></label>
         <label>Music volume <input id="music" type="range" min="0" max="1" step="0.05" value="0.6" /></label>
         <nav><button data-back>Back</button></nav>
@@ -93,7 +106,7 @@
         <ol id="standings"></ol>
         <dl id="scores"></dl>
         <p id="sum"><strong id="total">0</strong> points <span id="record"></span></p>
-        <div id="retry"><p>To race again, hold your paper tilted to the right.</p><div id="again"><b id="hold"></b></div></div>
+        <div id="retry"><p>To race again, hold your hands turned to the right.</p><div id="again"><b id="hold"></b></div></div>
         <nav class="row">
           <button id="rematch">Race again</button>
           <button data-quit>Quit to menu</button>

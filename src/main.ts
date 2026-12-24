@@ -3,11 +3,13 @@ import { ObjectCamera, type Reading } from './camera';
 import { Car } from './game/car';
 import { autopilot, carOnGrid, Race, RACE, type RaceEvent } from './game/race';
 import { curvatureAt, heightAt } from './game/road';
+import { Ghost, loadGhost, Recorder, saveGhost } from './game/ghost';
 import { smooth } from './game/noise';
 import { Scene } from './game/scene';
 import { Sound, type Mood } from './game/sound';
 import { clock, countUp, fillResults, Menus, ordinal, showBest } from './menus';
-import { PushDetector, Steering, TUNING } from './steering';
+import { changeSky, nextSky, saveSettings, settings, skyLabel } from './settings';
+import { LiftDetector, MouthHorn, PushDetector, Steering, TUNING } from './steering';
 import type { Source } from './vision/types';
 
 /** `lost` waits for the paper to come back; `paused` waits for the player to choose. */
@@ -30,19 +32,22 @@ const ui = {
   preview: $('preview'), video: $<HTMLVideoElement>('video'), overlay: $<HTMLCanvasElement>('overlay'),
   reading: $('reading'), gauge: $('gauge'), sheet: $('sheet'), hint: $('hint'),
   error: $('error'), camera: $<HTMLButtonElement>('camera'), keyboard: $<HTMLButtonElement>('keyboard'),
-  sensitivity: $<HTMLInputElement>('sensitivity'), volume: $<HTMLInputElement>('volume'), music: $<HTMLInputElement>('music'),
+  sensitivity: $<HTMLInputElement>('sensitivity'), volume: $<HTMLInputElement>('volume'), music: $<HTMLInputElement>('music'), sky: $('sky'),
+  ghost: $('ghost'), mouth: $('mouth'), rivalGhost: $('rival-ghost'), gap: $('gap'),
 };
 const SOURCE_NAMES: Record<Source, string> = { line: 'the line', paper: 'paper edges', edges: 'object edges', hands: 'your hands' };
 
 const scene = new Scene($<HTMLCanvasElement>('view'));
 const steering = new Steering();
 const push = new PushDetector();
+const lift = new LiftDetector();
+const mouth = new MouthHorn();
 const sound = new Sound();
 const menus = new Menus();
 const MOODS: Partial<Record<Phase, Mood>> = { menu: 'off', find: 'waiting', calibrate: 'waiting', countdown: 'waiting', drive: 'racing', lost: 'waiting', paused: 'waiting' };
 /** How loud the driving sounds are at each point in the game. */
 const DRIVE_LEVEL: Record<Phase, number> = { menu: 0, find: 0.3, calibrate: 0.3, countdown: 0.75, drive: 1, lost: 0.25, paused: 0, finish: 0.8, done: 0.25 };
-const camera = new ObjectCamera(ui.video, onReading);
+const camera = new ObjectCamera(ui.video, onReading, onMouth);
 const keys = new Set<string>();
 
 let phase: Phase = 'menu';
@@ -52,6 +57,17 @@ let race: Race | null = null;
 let heldRight = 0;
 let noteTimer = 0;
 let steer = 0;
+/** Whether the mouth is open for the horn, and whether the horn is sounding. */
+let mouthOpen = false;
+let faceSeenAt = -Infinity;
+let faceMissing = false;
+let honking = false;
+let honkedAt = 0;
+let recorder = new Recorder();
+let ghost: Ghost | null = null;
+/** Tips already given in this race, and when the last one was. */
+let tips = new Set<string>();
+let tippedAt = 0;
 let countdown = 0;
 let lit = 0;
 /** What to go back to after a pause. */
@@ -84,9 +100,9 @@ function setPhase(next: Phase) {
   ui.lights.hidden = !(next === 'countdown' || next === 'drive');
   ui.placing.hidden = next !== 'finish';
   const hints: Partial<Record<Phase, string>> = {
-    find: 'Hold your paper up to the camera',
-    calibrate: 'Hold it straight',
-    lost: 'Paused. Hold your paper up to carry on',
+    find: 'Show both hands to the camera',
+    calibrate: 'Hold straight',
+    lost: 'Paused. Show both hands to carry on',
   };
   ui.hint.hidden = !(next in hints);
   ui.hint.textContent = hints[next] ?? '';
@@ -133,11 +149,15 @@ function onReading({ time, tracking, hands, lag }: Reading) {
     if (visibleSince === null) visibleSince = time;
     if (phase === 'calibrate') {
       const progress = steering.calibrate(tracking.tilt, time);
-      ui.hint.textContent = `Hold it straight: ${Math.ceil((1 - progress) * TUNING.calibrationMs / 1000)}`;
+      ui.hint.textContent = `Hold straight: ${Math.ceil((1 - progress) * TUNING.calibrationMs / 1000)}`;
       if (progress === 1) setPhase('countdown');
     }
     steering.observe(tracking.tilt, time);
-    if (push.update(tracking.closeness, time) && phase === 'drive') useNitro();
+    const pushed = push.update(tracking.closeness, time), lifted = lift.update(tracking, time);
+    if (phase === 'drive') {
+      if (pushed) useNitro();
+      else if (lifted) leap();
+    }
   } else if (steering.missingFor(time) > TUNING.holdMs) {
     visibleSince = null;
   }
@@ -148,8 +168,15 @@ function onReading({ time, tracking, hands, lag }: Reading) {
   }
   ui.reading.textContent = tracking
     ? `Reading ${SOURCE_NAMES[tracking.source]} · ${Math.round(lag)} ms`
-    : 'Looking for your paper';
+    : 'Looking for your hands';
+  if (faceMissing) ui.reading.textContent += ' · face out of view, so no mouth horn';
   drawOverlay(tracking, hands);
+}
+
+function onMouth(open: number | null, time: number) {
+  mouthOpen = mouth.update(open ?? 0, time) && settings.mouth;
+  if (open !== null) faceSeenAt = time;
+  faceMissing = settings.mouth && time - faceSeenAt > 2500;
 }
 
 function drawOverlay(tracking: Reading['tracking'], hands: Reading['hands']) {
@@ -188,13 +215,20 @@ function startRun(withCamera: boolean) {
   usingCamera = withCamera;
   car = carOnGrid();
   race = new Race(Math.floor(Math.random() * 1e6));
-  heldRight = 0;
-  steer = 0;
+  heldRight = steer = 0;
+  lift.reset();
+  recorder = new Recorder();
+  ghost = settings.ghost ? loadGhost() : null;
+  tips = new Set();
+  tippedAt = 0;
   run = newRun();
   ui.error.hidden = true;
   sound.setMood('waiting', true);
+  const sky = scene.setSky(nextSky());
+  saveSettings({ races: settings.races + 1 });
   scene.look('grid');
   fadeIn();
+  say(sky, 2);
   setPhase(withCamera ? 'find' : 'countdown');
 }
 
@@ -227,6 +261,35 @@ function useNitro() {
   sound.play('boost');
 }
 
+function leap() {
+  if (car.jump()) sound.play('jump');
+}
+
+/** Sounds the horn while it is held, and moves the cars ahead over. */
+function useHorn(on: boolean, now: number) {
+  if (on !== honking) sound.honk(honking = on);
+  if (on && now - honkedAt > 400) {
+    honkedAt = now;
+    race?.honk(car);
+  }
+}
+
+/** Explains a move in someone's first races, at the moment it would help. */
+function giveTip() {
+  if (settings.races > 3 || race!.time - tippedAt < 5) return;
+  const inWay = (ahead: number, offset: number, near: number, far: number) => ahead > near && ahead < far && Math.abs(offset - car.offset) < 2.4;
+  const give = (move: string, text: string) => {
+    tips.add(move);
+    tippedAt = race!.time;
+    say(text, 1.7);
+  };
+  if (!tips.has('jump') && race!.items.some(({ kind, s, offset }) => kind === 'barrier' && inWay(s - car.s, offset, 45, 85))) {
+    give('jump', usingCamera ? 'Lift your hands to jump!' : 'Press ↑ to jump!');
+  } else if (!tips.has('horn') && race!.time > 6 && (!usingCamera || (settings.mouth && !faceMissing)) && race!.rivals.some(({ s, offset }) => inWay(s - car.s, offset, 6, 24))) {
+    give('horn', usingCamera ? 'Open your mouth to hoot!' : 'Press H to hoot!');
+  }
+}
+
 const EVENT_SOUNDS = { barrier: 'crash', cone: 'cone', bump: 'bump', star: 'star', nitro: 'tank' } as const;
 
 function onRaceEvent(event: RaceEvent) {
@@ -234,7 +297,7 @@ function onRaceEvent(event: RaceEvent) {
   if (event === 'barrier') { scene.hit('barrier', car); say('Crash!'); }
   else if (event === 'cone') scene.hit('cone', car);
   else if (event === 'bump') scene.hit('bump', car, nearestSide());
-  else if (event === 'nitro') say(usingCamera ? 'Nitro ready. Push your paper forward!' : 'Nitro ready. Press space!', 1.8);
+  else if (event === 'nitro') say(usingCamera ? 'Nitro ready. Push your hands forward!' : 'Nitro ready. Press space!', 1.8);
   else if (event === 'finish') finish();
 }
 
@@ -254,6 +317,7 @@ function finish() {
     const main = (Object.keys(run.sources) as Source[]).reduce((a, b) => (run.sources[b] > run.sources[a] ? b : a));
     tracking = `Tracking: ${Math.round((run.seen / run.frames) * 100)}% seen, ${Math.round(run.lag / run.frames)} ms, by ${SOURCE_NAMES[main]}`;
   }
+  saveGhost(recorder.finish(race.time));
   score = fillResults(race, place, tracking);
   ui.placed.textContent = String(place);
   ui.placedOrdinal.textContent = ordinal(place);
@@ -292,6 +356,12 @@ function showRace(race: Race) {
   ui.speed.textContent = String(Math.round(car.speed * 3.6));
   ui.speedo.classList.toggle('boosting', car.boost > 0);
   ui.bar.style.scale = `${Math.min(1, car.s / RACE.length)} 1`;
+  ui.rivalGhost.hidden = !ghost;
+  if (ghost) {
+    const gap = race.time - ghost.timeAt(car.s);
+    ui.gap.textContent = `${gap < 0 ? '−' : '+'}${Math.abs(gap).toFixed(1)}`;
+    ui.gap.classList.toggle('ahead', gap < 0);
+  }
   for (let i = 0; i < RACE.maxCharges; i++) ui.nitro.children[i].classList.toggle('full', i < race.charges);
 }
 
@@ -304,7 +374,8 @@ function updateSound() {
     steer, revving,
     climb: (heightAt(car.s + 3) - heightAt(car.s - 3)) / 6,
     boosting: car.boost > 0,
-    onRoad: car.onRoad,
+    onRoad: car.onRoad || car.flying,
+    rain: phase === 'paused' ? 0 : scene.rainfall,
     level: DRIVE_LEVEL[phase],
     rivals: phase === 'menu' || !race ? [] : race.rivals.map((rival) => ({ ahead: rival.s - car.s, across: rival.offset - car.offset, speed: rival.speed })),
   });
@@ -342,8 +413,13 @@ function frame(now: number) {
   } else if (phase === 'drive') {
     if (missing > TUNING.pauseMs) setPhase('lost');
     else {
-      car.update(steer, missing > TUNING.holdMs ? 0.5 : 1, dt);
+      if (car.update(steer, missing > TUNING.holdMs ? 0.5 : 1, dt)) {
+        scene.land(car);
+        sound.play('land');
+      }
       race!.update(car, dt).forEach(onRaceEvent);
+      recorder.add(race!.time, car);
+      giveTip();
       showRace(race!);
     }
   } else if (phase === 'menu' || phase === 'finish' || phase === 'done') {
@@ -361,9 +437,12 @@ function frame(now: number) {
     }
   }
 
+  useHorn((phase === 'drive' || phase === 'countdown') && (keys.has('h') || (usingCamera && mouthOpen)), now);
+  scene.showGhost((phase === 'drive' || phase === 'paused' || phase === 'lost') && ghost ? ghost.at(race!.time) : null, car);
   updateSound();
   const tilt = usingCamera ? steering.angle(now) : steer * TUNING.fullLock;
   ui.sheet.style.rotate = `${tilt}rad`;
+  ui.sheet.style.translate = `0 ${phase === 'drive' && usingCamera ? -car.lift * 26 : 0}px`;
   ui.gauge.classList.toggle('lost', missing > TUNING.holdMs);
   // The logo is a sheet of paper, and steers the car behind the menu.
   if (phase === 'menu') ui.logo.style.rotate = `${Math.max(-9, Math.min(9, steer * 24)) - 2}deg`;
@@ -385,14 +464,30 @@ $('restart').onclick = $('rematch').onclick = () => startRun(usingCamera);
 for (const button of document.querySelectorAll<HTMLElement>('[data-open]')) button.onclick = () => menus.open(button.dataset.open as 'how' | 'settings');
 for (const button of document.querySelectorAll<HTMLElement>('[data-back]')) button.onclick = () => menus.back();
 for (const button of document.querySelectorAll<HTMLElement>('[data-quit]')) button.onclick = quit;
-ui.sensitivity.oninput = () => { steering.sensitivity = Number(ui.sensitivity.value); };
+ui.sensitivity.value = String(steering.sensitivity = settings.sensitivity);
+ui.sensitivity.oninput = () => saveSettings({ sensitivity: steering.sensitivity = Number(ui.sensitivity.value) });
+ui.sky.textContent = skyLabel();
+ui.sky.onclick = () => {
+  changeSky();
+  ui.sky.textContent = skyLabel();
+  // Shown straight away behind the menu; a race that is under way keeps its weather.
+  if (!race) scene.setSky(nextSky());
+};
+const onOff = (button: HTMLElement, name: 'ghost' | 'mouth') => {
+  const show = () => { button.textContent = settings[name] ? 'On' : 'Off'; };
+  show();
+  button.onclick = () => { saveSettings({ [name]: !settings[name] }); show(); };
+};
+onOff(ui.ghost, 'ghost');
+onOff(ui.mouth, 'mouth');
 const keyName = (event: KeyboardEvent) => (event.key.length === 1 ? event.key.toLowerCase() : event.key);
 window.addEventListener('keydown', (event) => {
   keys.add(keyName(event));
-  if ((event.key === ' ' || event.key === 'ArrowUp') && phase === 'drive' && !event.repeat) {
+  if (phase === 'drive' && [' ', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
     event.preventDefault();
-    useNitro();
+    if (event.key === ' ' && !event.repeat) useNitro();
   }
+  if (phase === 'drive' && !event.repeat && (event.key === 'ArrowUp' || keyName(event) === 'w')) leap();
   if (keyName(event) === 'm' && !event.repeat) say(sound.toggle() ? 'Sound on' : 'Sound off');
   if (keyName(event) === 'n' && !event.repeat && phase !== 'menu' && phase !== 'finish' && phase !== 'done') say(sound.nextSong(), 1.6);
   if (menus.screen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {

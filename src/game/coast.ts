@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { fbm, mix, noise, randomFrom, smooth } from './noise';
 import { createPlants, type PlantName } from './plants';
+import { coveAt, DECK, headlandAt, levelAt, PLACES, plantable, raiseAt, SEA_LEVEL } from './places';
 import { curvatureAt, heightAt, Road, ROAD_HALF_WIDTH } from './road';
-import { SEA_LEVEL } from './sky';
 import { asphalt, groundDetail } from './textures';
 
 const LENGTH = 60;
@@ -14,17 +14,54 @@ const COLUMNS = [-420, -300, -210, -150, -115, -90, -72, -60, -50, -42, -36, -31
   -3, 3, 7, 9, 11, 13, 16, 19, 23, 27, 32, 38, 45, 54, 64, 76, 90, 108, 130, 155, 185, 220, 260, 310, 370, 440];
 
 /** Ground height. `d` is the distance from the road's centre, negative on the sea side. */
-function groundAt(x: number, z: number, d: number, roadY: number): number {
+function groundAt(x: number, z: number, d: number, roadY: number, s: number): number {
+  const cove = coveAt(s), land = naturalAt(x, z, d, roadY, s);
+  return cove ? mix(land, SEA_LEVEL - 4, cove * smooth(190, 120, d)) : land;
+}
+
+function naturalAt(x: number, z: number, d: number, roadY: number, s: number): number {
   const base = roadY - 0.16;
   if (d < 0) {
-    const width = 10 + noise(z / 23, 4) * 5 + smooth(0.7, 0.95, noise(z / 120, 9)) * 40;
+    const width = 10 + noise(z / 23, 4) * 5 + smooth(0.7, 0.95, noise(z / 120, 9)) * 40 + headlandAt(s);
     const drop = smooth(width, width + 22, -d);
     const crag = drop * (1 - drop) * 4 * (fbm(x / 13, z / 13, 3) - 0.45) * 11;
     return mix(base + smooth(9, 14, -d) * (noise(x / 5, z / 5) - 0.4) * 0.8, SEA_LEVEL - 3, drop) + crag;
   }
+  const level = 1 - levelAt(s, d);
   const hills = smooth(11, 80, d) * (fbm(x / 75, z / 75, 4) * 25 - 5);
   const ridge = smooth(70, 330, d) * 85 * (0.35 + fbm(x / 170 + 5, z / 170, 4));
-  return base + smooth(9, 15, d) * (noise(x / 7, z / 7) - 0.25) * 1.1 + hills + ridge;
+  return base + (smooth(9, 15, d) * (noise(x / 7, z / 7) - 0.25) * 1.1 + hills) * level + ridge + raiseAt(s, d);
+}
+
+/** Height of the ground `dx` metres along the x axis from the road at `s`. */
+function landAt(road: Road, s: number, dx: number) {
+  const row = road.at(s), x = row.x + dx, z = row.z;
+  let along = s, across = dx * Math.cos(row.heading);
+  // Close to the road the ground follows the nearest point of it, or it would poke through on sloping bends.
+  const near = smooth(60, 28, Math.abs(across));
+  if (near > 0) {
+    let t = s, p = row;
+    for (let i = 0; i < 4; i++) {
+      t += (x - p.x) * Math.sin(p.heading) - (z - p.z) * Math.cos(p.heading);
+      p = road.at(t);
+    }
+    along = mix(s, t, near);
+    across = mix(across, (x - p.x) * Math.cos(p.heading) + (z - p.z) * Math.sin(p.heading), near);
+  }
+  return { x, y: groundAt(x, z, across, heightAt(along), along), z };
+}
+
+/** Height of the ground `offset` metres to the side of the road. */
+export function groundBeside(road: Road, s: number, offset: number): number {
+  const at = road.at(s), x = at.x + Math.cos(at.heading) * offset, z = at.z + Math.sin(at.heading) * offset;
+  // The ground is laid out in rows square to the map, so find the row this point is on.
+  let low = s - Math.abs(offset) * 2.6 - 4, high = s + Math.abs(offset) * 2.6 + 4;
+  for (let i = 0; i < 18; i++) {
+    const middle = (low + high) / 2;
+    if (road.at(middle).z > z) low = middle;
+    else high = middle;
+  }
+  return landAt(road, low, x - road.at(low).x).y;
 }
 
 const COLORS = {
@@ -48,6 +85,19 @@ export class Coast {
 
   constructor(road: Road) {
     this.road = road;
+    // Rain darkens the road and gathers in puddles that mirror the sky.
+    this.tarmac.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          float puddle = 0.0;
+          if (WET > 0.0) {
+            vec2 p = vMapUv * vec2(3.0, 6.5);
+            puddle = smoothstep(0.50, 0.66, 0.5 + 0.17 * (sin(p.x * 2.1 + sin(p.y * 1.3) * 1.6) + sin(p.y * 1.9 + sin(p.x * 1.7 + 2.0) * 1.4) + 0.5 * sin(p.x * 5.3 + p.y * 3.7)));
+            diffuseColor.rgb *= 1.0 - WET * (0.42 + 0.22 * puddle);
+          }`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, mix(0.34, 0.05, puddle), WET);`);
+    };
     const detail = groundDetail();
     this.ground = new THREE.MeshLambertMaterial({ map: detail, vertexColors: true });
     this.gravel = new THREE.MeshLambertMaterial({ map: detail, color: 0xa8957a });
@@ -80,12 +130,6 @@ export class Coast {
     return { x: p.x + Math.cos(p.heading) * offset, y: p.y, z: p.z + Math.sin(p.heading) * offset, heading: p.heading };
   }
 
-  /** Height of the ground at a sideways distance along the x axis. */
-  private land(s: number, dx: number) {
-    const p = this.road.at(s);
-    return { x: p.x + dx, y: groundAt(p.x + dx, p.z, dx * Math.cos(p.heading), p.y), z: p.z };
-  }
-
   private build(id: number) {
     const piece = new THREE.Group();
     const start = id * LENGTH;
@@ -97,6 +141,10 @@ export class Coast {
     };
     add(this.buildGround(start), this.ground);
     add(this.ribbon(start, [[-ROAD_HALF_WIDTH, 0.03], [ROAD_HALF_WIDTH, 0.03]], 24), this.tarmac);
+    if (start + LENGTH > PLACES.bridge.from && start < PLACES.bridge.to) {
+      // The bridge and its wall need a rail on the land side too.
+      add(this.ribbon(start, [[DECK - 0.42, 0.42], [DECK - 0.5, 0.5], [DECK - 0.42, 0.58], [DECK - 0.5, 0.66], [DECK - 0.42, 0.74]], 4), this.steel, true);
+    }
     for (const side of [-1, 1]) {
       const inner: [number, number] = [side * (ROAD_HALF_WIDTH - 0.05), 0.02], outer: [number, number] = [side * (ROAD_HALF_WIDTH + 2), -0.13];
       add(this.ribbon(start, side < 0 ? [outer, inner] : [inner, outer], 4), this.gravel);
@@ -132,8 +180,8 @@ export class Coast {
       const s = start + r * 4;
       for (let k = 0; k < cols; k++) {
         const i = r * cols + k, dx = COLUMNS[k];
-        const p = this.land(s, dx);
-        const across = this.land(s, dx + 1.2), along = this.land(s + 1.2, dx);
+        const p = landAt(this.road, s, dx);
+        const across = landAt(this.road, s, dx + 1.2), along = landAt(this.road, s + 1.2, dx);
         n.set(along.x - p.x, along.y - p.y, along.z - p.z)
           .cross(new THREE.Vector3(across.x - p.x, across.y - p.y, across.z - p.z)).normalize();
         if (n.y < 0) n.negate();
@@ -234,7 +282,8 @@ export class Coast {
     const dummy = new THREE.Object3D();
     const put = (name: PlantName, dx: number, scale: number, color: THREE.Color, sink = 0.1) => {
       const s = (id + random()) * LENGTH;
-      const p = this.land(s, dx / Math.cos(this.road.at(s).heading));
+      if (!plantable(s, dx, name === 'pine' || name === 'oak' || name === 'cypress')) return;
+      const p = landAt(this.road, s, dx / Math.cos(this.road.at(s).heading));
       if (p.y < SEA_LEVEL + 2.5) return;
       dummy.position.set(p.x, p.y - sink * scale, p.z);
       dummy.rotation.set(0, random() * Math.PI * 2, 0);

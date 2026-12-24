@@ -1,13 +1,18 @@
 import { ObjectTracker } from './fuse';
-import type { FromHands, Picture, ToHands, TrackerIn, TrackerOut, Tracking } from './types';
+import type { FromHands, Picture, ToFace, ToHands, TrackerIn, TrackerOut, Tracking } from './types';
 
 const WIDTH = 320;
+/** The mouth needs far fewer looks than the hands. */
+const FACE_MS = 90;
 
 const tracker = new ObjectTracker();
 const canvas = new OffscreenCanvas(WIDTH, 240);
 const context = canvas.getContext('2d', { willReadFrequently: true })!;
 let hands: MessagePort | null = null;
 let handsIdle = false;
+let face: MessagePort | null = null;
+let faceIdle = false;
+let facedAt = 0;
 let clockShift = 0;
 
 const post = (time: number, tracking: Tracking | null) =>
@@ -25,6 +30,13 @@ function look(picture: Picture, time: number) {
     picture.close();
   }
   post(time, tracker.update(context.getImageData(0, 0, WIDTH, height), time));
+  // Last, so it never holds up the steering.
+  if (face && faceIdle && time - facedAt > FACE_MS) {
+    faceIdle = false;
+    facedAt = time;
+    const to = face;
+    createImageBitmap(canvas).then((small) => to.postMessage({ picture: small, time } satisfies ToFace, [small]), () => { faceIdle = true; });
+  }
 }
 
 function onHands({ data }: MessageEvent<FromHands>) {
@@ -49,6 +61,8 @@ self.onmessage = ({ data }: MessageEvent<TrackerIn>) => {
   if (data.type === 'init') {
     hands = data.hands;
     hands.onmessage = onHands;
+    face = data.face;
+    face.onmessage = () => { faceIdle = true; };
     clockShift = performance.timeOrigin - data.pageOrigin;
   } else if (data.type === 'camera') {
     void follow(data.frames);

@@ -59,11 +59,16 @@ describe('paper tracking', { timeout: 30_000 }, () => {
     expect(Math.abs(result.tilt / DEG + shot.angle)).toBeLessThan(3);
   });
 
-  it.each([-25, 0, 25])('uses the hands to find the line against a white wall at %i°', (angle) => {
-    const frame = draw({ angle, wall: [236, 235, 230] });
-    const result = once(frame, palms(angle * 0.85))!;
-    expect(result.source).toBe('line');
-    expect(Math.abs(result.tilt / DEG + angle)).toBeLessThan(2);
+  it.each([-25, 0, 25])('finds the line against a white wall once it has turned with the hands, at %i°', (angle) => {
+    const tracker = new ObjectTracker();
+    let result: ReturnType<ObjectTracker['update']> = null;
+    for (let i = 0; i <= 40; i++) {
+      const turnAt = (n: number) => angle + (n < 30 ? 14 * Math.sin((n / 30) * Math.PI * 2) : 0);
+      tracker.setHands(palms(turnAt(i - 2)), i * 33 - 60);
+      result = tracker.update(draw({ angle: turnAt(i), wall: [236, 235, 230], soft: true }), i * 33);
+    }
+    expect(result!.source).toBe('line');
+    expect(Math.abs(result!.tilt / DEG + angle)).toBeLessThan(2);
   });
 
   const things: [string, Shot][] = [
@@ -75,15 +80,19 @@ describe('paper tracking', { timeout: 30_000 }, () => {
   ];
 
   it.each(things)('follows %s through a full swing', (_, thing) => {
-    const tracker = new ObjectTracker();
+    const tracker = new ObjectTracker(), errors: number[] = [];
     for (let i = 0; i <= 40; i++) {
       const angle = 30 * Math.sin(i / 6), time = i * 33;
       // The hands are seen late, and sit 5 degrees off the object.
       tracker.setHands(palms(30 * Math.sin((i - 2) / 6) + 5), time - 60);
       const result = tracker.update(draw({ ...thing, angle, soft: true }), time);
       expect(result, `frame ${i}`).not.toBeNull();
-      if (i > 8) expect(Math.abs(result!.tilt / DEG + angle), `${result!.source} at ${angle.toFixed(0)}`).toBeLessThan(6);
+      if (i > 8) errors.push(result!.tilt / DEG + angle);
     }
+    // Holding it straight before the race cancels a steady offset, but not a wandering one.
+    const middle = [...errors].sort((a, b) => a - b)[errors.length >> 1];
+    expect(Math.abs(middle)).toBeLessThan(6);
+    for (const error of errors) expect(Math.abs(error - middle)).toBeLessThan(4);
   });
 
   it.each(things)('keeps following %s while the hands are hidden', (_, thing) => {

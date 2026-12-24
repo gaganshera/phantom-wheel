@@ -18,6 +18,9 @@ The number in each name is the engine speed in rpm; `on` is under power, `off` i
 | `crash*`, `cone*`, `bump*`, `shift` | "100 CC0 metal and wood SFX" by rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx |
 | `star*`, `tank`, `count`, `go`, `finish`, and the low drum in every hit | Versilian Community Sample Library: glockenspiel, vibraphone, bell tree, cymbals, drum, gong | https://github.com/sgossner/VCSL |
 | `boost` | The library above, the wind below, and "Flame" | https://opengameart.org/node/78908 |
+| `horn` | "Horn #3" by Joseph Sardin (BigSoundBank), layered into the pair of notes most cars have | https://bigsoundbank.com/horn-3-s3506.html |
+| `rain` | "Rain (loopable)", recording 2, by Ylmir, cut to a shorter loop | https://opengameart.org/content/rain-loopable |
+| `jump` | The wind below | |
 | `wind` | "Wind whoosh loop" by SketchMan3 | https://opengameart.org/content/wind-whoosh-loop |
 | `tyres` | "Chrysler LHS tire squeal 04" by audible-edge (Tom Haigh) | https://freesound.org/people/audible-edge/sounds/71739/ |
 

@@ -11,10 +11,13 @@ let file: Promise<THREE.Group> | null = null;
 /** The car file holds a detailed car in parts and, for the rivals, a light one in a single piece. */
 const load = () => (file ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${import.meta.env.BASE_URL}car/goblin.glb`).then((gltf) => gltf.scene));
 
+/** What cars reflect. The picture changes with the sky. */
+export interface Reflections { value: THREE.Texture }
+
 type Finish = (from: THREE.MeshStandardMaterial) => THREE.Material;
 
 /** Materials for one car in its own colour. `lights` sets the brightness of the rear lights. */
-function finishes(paint: number, reflections: THREE.Texture): { finish: Finish; lights: { value: number } } {
+function finishes(paint: number, reflections: Reflections): { finish: Finish; lights: { value: number } } {
   const lights = { value: LIGHTS.normal }, made = new Map<string, THREE.Material>();
   const finish: Finish = (from) => {
     let material = made.get(from.name);
@@ -22,7 +25,7 @@ function finishes(paint: number, reflections: THREE.Texture): { finish: Finish; 
       made.set(from.name, material = from.name === 'body' ? body(from, paint, reflections, lights)
         : new THREE.MeshStandardMaterial({
           color: from.color, roughness: from.roughness, metalness: from.metalness, normalMap: from.normalMap,
-          envMap: reflections, envMapIntensity: from.name === 'glass' ? 1.3 : 0.5,
+          envMap: reflections.value, envMapIntensity: from.name === 'glass' ? 1.3 : 0.5,
           // The lamps sit behind clear covers.
           ...(from.name === 'cover' && { transparent: true, opacity: 0.14, depthWrite: false }),
         }));
@@ -33,13 +36,13 @@ function finishes(paint: number, reflections: THREE.Texture): { finish: Finish; 
 }
 
 /** The marks picture says what is what: red for paint, green for rear lights, blue for front lights and indicators. */
-function body(from: THREE.MeshStandardMaterial, paint: number, reflections: THREE.Texture, lights: { value: number }) {
+function body(from: THREE.MeshStandardMaterial, paint: number, reflections: Reflections, lights: { value: number }) {
   const marks = from.emissiveMap!;
   marks.colorSpace = THREE.NoColorSpace;
   const material = new THREE.MeshPhysicalMaterial({
     map: from.map, roughnessMap: from.roughnessMap, metalnessMap: from.metalnessMap, aoMap: from.aoMap, metalness: 1, roughness: 1,
     emissiveMap: marks, emissive: 0xffffff, clearcoat: 1, clearcoatMap: marks, clearcoatRoughness: 0.09,
-    envMap: reflections, envMapIntensity: 0.85, side: THREE.DoubleSide,
+    envMap: reflections.value, envMapIntensity: 0.85, side: THREE.DoubleSide,
   });
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { paint: { value: new THREE.Color(paint) }, lights });
@@ -84,10 +87,11 @@ export class CarModel {
   readonly sprung = new THREE.Group();
   private readonly spinning: THREE.Object3D[] = [];
   private readonly steering: THREE.Object3D[] = [];
+  private readonly shade = shade();
   private lights = { value: LIGHTS.normal };
 
-  constructor(paint: number, reflections: THREE.Texture) {
-    this.car.add(this.sprung, shade());
+  constructor(paint: number, reflections: Reflections) {
+    this.car.add(this.sprung, this.shade);
     load().then((source) => {
       const { finish, lights } = finishes(paint, reflections);
       this.lights = lights;
@@ -112,6 +116,13 @@ export class CarModel {
     for (const wheel of this.spinning) wheel.rotation.x = (wheel.rotation.x - metres / WHEEL_RADIUS) % (Math.PI * 2);
   }
 
+  /** Leaves the shade on the road while the car is this high above it. */
+  hover(lift: number) {
+    this.shade.position.y = 0.025 - lift;
+    this.shade.scale.setScalar(1 - lift * 0.12);
+    this.shade.material.opacity = 0.85 / (1 + lift * 1.6);
+  }
+
   steer(angle: number) {
     for (const wheel of this.steering) wheel.rotation.y = angle;
   }
@@ -122,9 +133,27 @@ export class CarModel {
 }
 
 /** A rival: the same car in another colour and in one piece, so a full grid stays quick to draw. */
-export function createRival(paint: number, reflections: THREE.Texture): THREE.Group {
+export function createRival(paint: number, reflections: Reflections): THREE.Group {
   const car = new THREE.Group();
   car.add(shade());
   load().then((source) => car.add(part(source, 'rival', finishes(paint, reflections).finish, true)), () => { /* already reported */ });
   return car;
+}
+
+/** The car from an earlier run: only a pale outline of light, so it never hides the road. */
+export function createGhost(): { car: THREE.Group; strength: { value: number } } {
+  const car = new THREE.Group(), strength = { value: 1 };
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { strength },
+    vertexShader: `varying vec3 vNormal, vView;
+      void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vNormal = normalMatrix * normal; vView = p.xyz; gl_Position = projectionMatrix * p; }`,
+    fragmentShader: `uniform float strength; varying vec3 vNormal, vView;
+      void main() { float edge = 1.0 - abs(dot(normalize(vNormal), normalize(vView))); gl_FragColor = vec4(vec3(0.42, 0.80, 1.0) * (0.07 + 0.75 * edge * edge) * strength, 1.0); }`,
+  });
+  load().then((source) => {
+    const copy = source.getObjectByName('rival')!.clone();
+    copy.traverse((o) => { if (o instanceof THREE.Mesh) o.material = material; });
+    car.add(copy);
+  }, () => { /* already reported */ });
+  return { car, strength };
 }
