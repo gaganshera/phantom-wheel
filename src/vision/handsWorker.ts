@@ -50,7 +50,7 @@ class Neighbour {
  * Finds the player's hands. Runs on the processor rather than the graphics chip:
  * slightly slower on its own, but it never has to queue behind the 3D scenery.
  */
-async function start({ tracker, wasmPath, modelUrl }: HandsIn) {
+async function start({ tracker, wasmPath, engine, modelUrl }: HandsIn) {
   const reply = (message: FromHands) => tracker.postMessage(message);
   let landmarker: HandLandmarker | null = null, neighbour: Neighbour | null = null, prepare: (() => Promise<HandLandmarker>) | null = null;
   try {
@@ -58,7 +58,7 @@ async function start({ tracker, wasmPath, modelUrl }: HandsIn) {
     let made = 0;
     const create = (delegate: 'GPU' | 'CPU', runningMode: 'VIDEO' | 'IMAGE' = 'VIDEO') =>
       // The engine sets itself up only when its script first runs, so each model needs its own address for it.
-      HandLandmarker.createFromOptions({ ...files, wasmLoaderPath: `${files.wasmLoaderPath}?${++made}` }, {
+      HandLandmarker.createFromOptions({ wasmBinaryPath: engine, wasmLoaderPath: `${files.wasmLoaderPath}?${++made}` }, {
         baseOptions: { modelAssetPath: modelUrl, delegate },
         runningMode,
         numHands: runningMode === 'VIDEO' ? 2 : 1,

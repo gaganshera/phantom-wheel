@@ -2,9 +2,9 @@ import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { FaceIn, FaceOut, ToFace } from './types';
 
 /** Watches how far open the player's mouth is. If it cannot start, the game simply has no mouth horn. */
-async function start({ tracker, wasmPath, modelUrl }: FaceIn) {
+async function start({ tracker, wasmPath, engine, modelUrl }: FaceIn) {
   const files = await FilesetResolver.forVisionTasks(wasmPath, true);
-  const model = await FaceLandmarker.createFromOptions(files, {
+  const model = await FaceLandmarker.createFromOptions({ ...files, wasmBinaryPath: engine }, {
     baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
     runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
   });

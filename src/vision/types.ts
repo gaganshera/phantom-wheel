@@ -37,10 +37,10 @@ export type TrackerIn =
 export type TrackerOut = { type: 'result'; time: number; tracking: Tracking | null; hands: Point[] };
 
 export type HandsIn =
-  | { type: 'init'; tracker: MessagePort; wasmPath: string; modelUrl: string };
+  | { type: 'init'; tracker: MessagePort; wasmPath: string; engine: string; modelUrl: string };
 export type HandsOut = { type: 'ready'; hands: boolean };
 
-export type FaceIn = { type: 'init'; tracker: MessagePort; wasmPath: string; modelUrl: string };
+export type FaceIn = { type: 'init'; tracker: MessagePort; wasmPath: string; engine: string; modelUrl: string };
 /** How far open the mouth is, 0 to 1, or null with no face in view. */
 export type FaceOut = { mouth: number | null; time: number };
 /** Small pictures for finding the face, sent one at a time. */

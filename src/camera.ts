@@ -1,7 +1,6 @@
+import { directFiles, trackingFiles } from './vision/files';
 import type { FaceIn, FaceOut, HandsIn, HandsOut, Point, TrackerIn, TrackerOut, Tracking } from './vision/types';
 
-const HAND_MODEL =
-  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const FACE_MODEL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
@@ -24,6 +23,8 @@ type FrameReader = new (options: { track: MediaStreamTrack; maxBufferSize?: numb
 export class ObjectCamera {
   handsAvailable = false;
   private tracker: Worker | null = null;
+  /** Kept when the camera itself fails, so another try starts at once. */
+  private workers: Promise<Worker> | null = null;
   private waiting = 0;
   private readonly video: HTMLVideoElement;
   private readonly onReading: (reading: Reading) => void;
@@ -40,6 +41,9 @@ export class ObjectCamera {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('This browser cannot use the camera here. Open the game on localhost or https.');
     }
+    // Tracking gets ready while the browser asks about the camera.
+    const workers = this.workers ??= this.startWorkers();
+    workers.catch(() => { this.workers = null; });
     const stream = await navigator.mediaDevices
       .getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 24 } } })
       .catch((error: DOMException) => {
@@ -49,7 +53,7 @@ export class ObjectCamera {
       .catch((error: DOMException) => { throw new Error(explain(error)); });
     this.video.srcObject = stream;
     await this.video.play();
-    const tracker = await this.startWorkers();
+    const tracker = await workers;
     this.tracker = tracker;
 
     const Reader = (globalThis as { MediaStreamTrackProcessor?: FrameReader }).MediaStreamTrackProcessor;
@@ -62,7 +66,8 @@ export class ObjectCamera {
     }
   }
 
-  private startWorkers(): Promise<Worker> {
+  private async startWorkers(): Promise<Worker> {
+    const files = await trackingFiles().catch(directFiles);
     const tracker = new Worker(new URL('./vision/trackerWorker.ts', import.meta.url), { type: 'module' });
     const hands = new Worker(new URL('./vision/handsWorker.ts', import.meta.url), { type: 'module' });
     const face = new Worker(new URL('./vision/faceWorker.ts', import.meta.url), { type: 'module' });
@@ -74,7 +79,7 @@ export class ObjectCamera {
         tracker.terminate();
         hands.terminate();
         face.terminate();
-        this.tracker = null;
+        this.tracker = this.workers = null;
         reject(new Error(`Tracking could not start. ${event.message ?? ''}`));
       };
       tracker.onmessage = ({ data }: MessageEvent<TrackerOut>) => {
@@ -84,12 +89,12 @@ export class ObjectCamera {
       hands.onmessage = ({ data }: MessageEvent<HandsOut>) => {
         this.handsAvailable = data.hands;
         // The mouth can wait until steering is ready.
-        face.postMessage({ type: 'init', tracker: faceLink.port2, wasmPath, modelUrl: FACE_MODEL } satisfies FaceIn, [faceLink.port2]);
+        face.postMessage({ type: 'init', tracker: faceLink.port2, wasmPath, engine: files.engine, modelUrl: FACE_MODEL } satisfies FaceIn, [faceLink.port2]);
         resolve(tracker);
       };
       tracker.postMessage({ type: 'init', hands: link.port1, face: faceLink.port1, pageOrigin: performance.timeOrigin } satisfies TrackerIn, [link.port1, faceLink.port1]);
       hands.postMessage({
-        type: 'init', tracker: link.port2, wasmPath, modelUrl: HAND_MODEL,
+        type: 'init', tracker: link.port2, wasmPath, engine: files.engine, modelUrl: files.hands,
       } satisfies HandsIn, [link.port2]);
     });
   }

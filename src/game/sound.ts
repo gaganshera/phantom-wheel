@@ -33,6 +33,16 @@ const ECHO: Partial<Record<Effect, number>> = { crash: 0.3, cone: 0.15, star: 0.
 /** How far everything else steps back, and for how many seconds. */
 const DUCK: Partial<Record<Effect, [number, number]>> = { crash: [0.5, 0.25], tank: [0.75, 0.3], boost: [0.65, 0.25], go: [0.7, 0.3], finish: [0.5, 0.8] };
 
+/**
+ * Length of each loop in samples at 48 kHz. Its file has a tenth of a second more at both
+ * ends, copied from the other end, so it repeats without a gap however a browser unpacks it.
+ */
+const LOOPS: Record<string, number> = {
+  idle1280: 179968, off2000: 182185, off3200: 182380, off4800: 182129, off6600: 181988, on3300: 181795, on4000: 182311, on4800: 182058,
+  on5800: 182399, on6900: 182349, on8000: 182184, rain: 384000, tyres: 163584, wind: 269246,
+};
+const LOOP_FROM = 0.05;
+
 /** Every recording the mixer needs. */
 export const RECORDINGS: string[] = [...new Set<string>([...UNDER_POWER, ...COASTING, ...Object.values(TAKES).flat(), 'wind', 'tyres', 'rain', 'horn'])];
 
@@ -172,10 +182,10 @@ export class Mixer {
   }
 
   private loop(name: string, to: AudioNode, at = 0): Loop {
-    const source = new AudioBufferSourceNode(this.context, { buffer: this.recordings.get(name) ?? null, loop: true });
+    const source = new AudioBufferSourceNode(this.context, { buffer: this.recordings.get(name) ?? null, loop: true, loopStart: LOOP_FROM, loopEnd: LOOP_FROM + LOOPS[name] / 48000 });
     const gain = new GainNode(this.context, { gain: 0 });
     source.connect(gain).connect(to);
-    source.start(0, at);
+    source.start(0, LOOP_FROM + at);
     return { name, source, gain };
   }
 
@@ -318,7 +328,8 @@ export type Mood = 'off' | 'waiting' | 'racing' | 'won' | 'lost';
 export class Sound {
   private context: AudioContext | null = null;
   private mixer: Mixer | null = null;
-  private readonly loading: Promise<Map<string, AudioBuffer>>;
+  /** Every recording, or as many as could be fetched. */
+  readonly loaded: Promise<Map<string, AudioBuffer>>;
   private readonly player = new Audio();
   private musicGain: GainNode | null = null;
   private musicTone: BiquadFilterNode | null = null;
@@ -334,7 +345,7 @@ export class Sound {
       for (const kind of ['effects', 'music'] as const) if (saved?.[kind] >= 0 && saved[kind] <= 1) this.volume[kind] = saved[kind];
     } catch { /* nothing usable saved: use the usual volumes */ }
     this.player.loop = true;
-    this.loading = this.load();
+    this.loaded = this.load();
     document.addEventListener('visibilitychange', () => {
       if (!this.context) return;
       if (document.hidden) {
@@ -352,7 +363,7 @@ export class Sound {
     const decoder = new OfflineAudioContext(2, 1, 48000), recordings = new Map<string, AudioBuffer>();
     await Promise.all(RECORDINGS.map(async (name) => {
       try {
-        const file = await fetch(`${import.meta.env.BASE_URL}sounds/${name}.flac`);
+        const file = await fetch(`${import.meta.env.BASE_URL}sounds/${name}.mp3`);
         recordings.set(name, await decoder.decodeAudioData(await file.arrayBuffer()));
       } catch (error) {
         console.warn(`Sound "${name}" did not load`, error); // the game carries on without it
@@ -369,7 +380,7 @@ export class Sound {
       this.musicGain = new GainNode(context, { gain: 0 });
       this.musicTone = new BiquadFilterNode(context, { type: 'lowpass', frequency: 700, Q: 0.3 });
       new MediaElementAudioSourceNode(context, { mediaElement: this.player }).connect(this.musicTone).connect(this.musicGain);
-      void this.loading.then((recordings) => {
+      void this.loaded.then((recordings) => {
         this.mixer = new Mixer(context, recordings);
         this.musicGain!.connect(this.mixer.music);
         this.apply();

@@ -8,6 +8,7 @@ as a courtesy. All were downloaded on 24 December 2026 and checked for the CC0 m
 "Import car revs on Chassis Dyno with Turbo" by editboy23: a turbocharged Toyota Supra on a test bench.
 https://freesound.org/people/editboy23/sounds/496171/
 Taken from the lossless copy in https://github.com/MaxRecursion/ActiveAero_F1, then cut into steady loops.
+Every loop here has an extra tenth of a second at both ends; `src/game/sound.ts` holds the true lengths.
 The number in each name is the engine speed in rpm; `on` is under power, `off` is coasting.
 
 ## Effects

@@ -10,6 +10,7 @@ import { Sound, type Mood } from './game/sound';
 import { clock, countUp, fillResults, Menus, ordinal, showBest } from './menus';
 import { changeSky, nextSky, saveSettings, settings, skyLabel } from './settings';
 import { LiftDetector, MouthHorn, PushDetector, Steering, TUNING } from './steering';
+import { stopTrackingFiles, trackingFiles, trackingProgress } from './vision/files';
 import type { Source } from './vision/types';
 import { countEvent } from './visits';
 
@@ -236,7 +237,12 @@ function startRun(withCamera: boolean) {
 
 async function startWithCamera() {
   ui.camera.disabled = ui.keyboard.disabled = true;
-  ui.camera.textContent = 'Starting camera…';
+  const showProgress = () => {
+    const share = trackingProgress();
+    ui.camera.textContent = share < 1 ? `Getting ready ${Math.floor(share * 100)}%` : 'Starting camera…';
+  };
+  showProgress();
+  const progress = window.setInterval(showProgress, 200);
   ui.error.hidden = true;
   try {
     await camera.start();
@@ -246,6 +252,7 @@ async function startWithCamera() {
     ui.error.textContent = (error as Error).message;
     ui.error.hidden = false;
   }
+  clearInterval(progress);
   ui.camera.disabled = ui.keyboard.disabled = false;
   ui.camera.textContent = 'Race with camera';
   if (phase === 'menu') ui.camera.focus();
@@ -461,8 +468,14 @@ ui.volume.oninput = () => sound.setVolume('effects', Number(ui.volume.value));
 ui.music.oninput = () => sound.setVolume('music', Number(ui.music.value));
 // Lets the player hear the new volume.
 ui.volume.onchange = () => { sound.start(); sound.play('star'); };
+// Most people race with the camera, so fetch what it needs while they read the menu, once the
+// game itself has loaded. Not for anyone who asked their browser to save data.
+void sound.loaded.then(() => {
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+  if (phase === 'menu' && !connection?.saveData) trackingFiles().catch(() => {});
+});
 ui.camera.onclick = () => { sound.start(); void startWithCamera(); };
-ui.keyboard.onclick = () => { sound.start(); startRun(false); };
+ui.keyboard.onclick = () => { stopTrackingFiles(); sound.start(); startRun(false); };
 $('resume').onclick = resume;
 $('restart').onclick = $('rematch').onclick = () => startRun(usingCamera);
 for (const button of document.querySelectorAll<HTMLElement>('[data-open]')) button.onclick = () => menus.open(button.dataset.open as 'how' | 'settings');

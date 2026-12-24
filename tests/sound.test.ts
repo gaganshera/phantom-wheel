@@ -4,9 +4,9 @@ import { blend, chooseGear, RECORDINGS, rpmIn, SONGS } from '../src/game/sound';
 
 describe('recordings', () => {
   it('has a file for every sound and song', () => {
-    const present = Object.keys(import.meta.glob('/public/{sounds,music}/*.{flac,mp3}'));
+    const present = Object.keys(import.meta.glob('/public/{sounds,music}/*.mp3'));
     const music = [...SONGS.map((song) => song.file), 'result-win', 'result-end'];
-    for (const name of RECORDINGS) expect(present).toContain(`/public/sounds/${name}.flac`);
+    for (const name of RECORDINGS) expect(present).toContain(`/public/sounds/${name}.mp3`);
     for (const name of music) expect(present).toContain(`/public/music/${name}.mp3`);
   });
 
