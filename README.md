@@ -3,6 +3,8 @@
 A racing game you steer in front of your webcam, with bare hands or by tilting a paper or a book. Race five rivals down
 the coast, collect stars and nitro, and dodge or jump barriers and cones, by day, at night, in mist and in rain.
 
+**[Play it in your browser](https://gaganshera.github.io/phantom-wheel/)** (best in Chrome, with a webcam)
+
 ![Racing past the village at sunset](screenshots/gameplay.png)
 
 ```bash
