@@ -109,6 +109,8 @@ export class ObjectTracker {
   private level: number | null = null;
   /** Hands and the middle of the sheet can be at different heights. */
   private readonly levels = new Map<'hands' | 'sheet', number>();
+  /** Heights of the left and right hand when they last agreed with it. */
+  private handsWere: [number, number] = [0, 0];
   private seenAt = -Infinity;
   /** When a cue last confirmed the angle. */
   private confirmedAt = -Infinity;
@@ -182,7 +184,7 @@ export class ObjectTracker {
       this.handSize.add(this.span, time);
       this.handAngle = Math.atan2(b.y - a.y, b.x - a.x);
       this.center = now({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-      this.sight('hands', this.center.y);
+      this.sight('hands', this.center.y, [a.y, b.y]);
       this.handAt = this.bothAt = this.oneAt = time;
       this.handUsed = false;
     } else if (at.length === 0) {
@@ -219,16 +221,30 @@ export class ObjectTracker {
     }
   }
 
-  /** Lets one sighting correct the height a little. */
-  private sight(cue: 'hands' | 'sheet', y: number) {
+  /**
+   * Lets one sighting correct the height: a little if it nearly agrees, at once if both `hands` have
+   * plainly gone elsewhere. Fists raised quickly are a blur that cannot be followed on the way.
+   */
+  private sight(cue: 'hands' | 'sheet', y: number, hands?: [number, number]) {
     if (this.level === null) {
       this.levels.clear();
       this.level = y;
     }
-    let offset = this.levels.get(cue);
+    let offset = this.levels.get(cue), most = this.width * 0.02;
     if (offset === undefined) this.levels.set(cue, offset = y - this.level);
-    const off = y - offset - this.level;
-    this.level += clamp(off * 0.25, this.width * 0.02);
+    const off = y - offset - this.level, far = Math.max(this.width * 0.04, this.steadyWidth * 0.4);
+    if (hands) {
+      if (Math.abs(off) < far) this.handsWere = hands;
+      const [less, more] = hands.map((at, i) => (at - this.handsWere[i]) * Math.sign(off)).sort((p, q) => p - q);
+      if (more > far && less > more / 3) {
+        this.handsWere = hands;
+        this.level += off;
+        return;
+      }
+      // Only one of them went: more likely a face or an elbow mistaken for a hand.
+      if (more > far) most = this.width * 0.003;
+    }
+    this.level += clamp(off * 0.25, most);
     this.levels.set(cue, offset + off * 0.02);
   }
 

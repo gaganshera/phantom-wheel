@@ -19,7 +19,7 @@ export const TUNING = {
   /** How much bigger the object must look to count as pushed forward. */
   push: 1.17,
   /** Heights are in hand widths, so they mean the same near the camera and far from it. */
-  lift: { height: 0.85, within: 330, rise: 0.8 },
+  lift: { height: 0.85, within: 500, rise: 0.8 },
   /** How quickly the height the player normally holds it at follows them, in ms. */
   settleMs: 4000,
   /** How much the paper may wander while calibrating. */
@@ -179,13 +179,13 @@ export class LiftDetector {
     // Slow enough that bringing it back up after a short dip is not mistaken for a lift.
     const settle = time - this.startedAt < 1200 ? 300 : TUNING.settleMs;
     this.usual += (this.now - this.usual) * Math.min(1, dt / settle);
-    this.recent = this.recent.filter((entry) => time - entry.time < TUNING.lift.within);
+    // Pushing forward also moves the object in the picture, so neither that nor pulling back must jump.
+    if (closeness > 1.1) this.pushedAt = time;
+    const pushing = time - this.pushedAt < 350;
+    this.recent = pushing ? [] : this.recent.filter((entry) => time - entry.time < TUNING.lift.within);
     const lowest = this.recent.reduce((least, entry) => Math.min(least, entry.height), height);
     this.recent.push({ time, height });
 
-    // Pushing forward also moves the object in the picture, so it must not jump.
-    if (closeness > 1.1) this.pushedAt = time;
-    const pushing = time - this.pushedAt < 350;
     if (height < 0.35) this.armed = true;
     const jump = this.armed && !pushing && height > TUNING.lift.height && height - lowest > TUNING.lift.rise;
     if (jump) this.armed = false;
