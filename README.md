@@ -5,7 +5,7 @@ the coast, collect stars and nitro, and dodge or jump barriers and cones, by day
 
 **[Play it in your browser](https://gaganshera.github.io/phantom-wheel/)** (best in Chrome, with a webcam)
 
-![Racing past the village at sunset](screenshots/gameplay.png)
+![Two fists turn like a steering wheel in the camera picture, and the red car follows](screenshots/steering.webp)
 
 To run it on your own computer you need [Node.js](https://nodejs.org) 24, or 22.12 or newer in the 22 series:
 
@@ -36,6 +36,8 @@ otherwise steers by the hands alone.
 | Pause | Take your hands out of view | Esc |
 | Race again | Hold your hands turned right on the results screen | Enter |
 
+![Racing past the village at sunset](screenshots/gameplay.png)
+
 In the menus, use the mouse, or the arrow keys and Enter. Your best score and time, your
 settings and a recording of your fastest race are kept in the browser. That recording is the ghost car you race against.
 
@@ -44,9 +46,12 @@ still follow a pale sheet of paper, but not bare hands, and has no mouth horn.
 Camera video stays on the computer. The published game counts visits and races with GoatCounter, without cookies;
 games on `localhost` are not counted.
 
+For the story of how it was made and how it works inside, read [How I built Phantom Wheel](docs/how-i-built-it.md).
+
 ## How tracking works
 
-Each frame uses the best cue available, in this order:
+The game keeps one running angle. Movement between pictures carries it along, and these cues nudge it, each by as much
+as it can be trusted:
 
 1. the dark line on the paper
 2. the edges of a pale sheet
@@ -61,7 +66,8 @@ seen turning with the hands, so a zip or a striped shirt is not mistaken for a p
 |---|---|
 | `src/vision/paper.ts` | Finds the sheet and the line |
 | `src/vision/grain.ts` | Reads the direction of any flat object from its edges and printing |
-| `src/vision/fuse.ts` | Chooses the best cue and carries on when hands are hidden |
+| `src/vision/motion.ts` | Follows how the hands and the object move from one picture to the next |
+| `src/vision/fuse.ts` | Keeps the running angle from all the cues, and carries on when hands are hidden |
 | `src/vision/trackerWorker.ts` | Follows the object on every camera frame |
 | `src/vision/handsWorker.ts` | Finds the hands separately, so it never delays steering |
 | `src/vision/faceWorker.ts` | Watches whether the mouth is open, about ten times a second |
@@ -98,8 +104,8 @@ address, including a folder within a site, but the address must start with `http
 allow the camera there and on this computer. No server code, accounts or keys are needed.
 `npm run preview` shows the finished game on this computer first.
 
-It has been tested in Chrome on a Mac. Edge works the same way. Safari and Firefox take a slower path to
-the camera that has not been tested yet.
+It has been tested in Chrome on a Mac. Edge works the same way. Safari has been tested with a simulated player, but not
+with real hands. Firefox has not been tested.
 
 **Publishing your own copy?** Remove the GoatCounter line near the end of `index.html`, or put your own GoatCounter
 address in it. Otherwise your visitors are counted with this game's. If you remove it, also take out the sentence
