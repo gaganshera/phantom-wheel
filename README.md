@@ -7,7 +7,11 @@ the coast, collect stars and nitro, and dodge or jump barriers and cones, by day
 
 ![Racing past the village at sunset](screenshots/gameplay.png)
 
+To run it on your own computer you need [Node.js](https://nodejs.org) 24, or 22.12 or newer in the 22 series:
+
 ```bash
+git clone https://github.com/gaganshera/phantom-wheel.git
+cd phantom-wheel
 npm install
 npm run dev
 ```
@@ -96,3 +100,17 @@ allow the camera there and on this computer. No server code, accounts or keys ar
 
 It has been tested in Chrome on a Mac. Edge works the same way. Safari and Firefox take a slower path to
 the camera that has not been tested yet.
+
+**Publishing your own copy?** Remove the GoatCounter line near the end of `index.html`, or put your own GoatCounter
+address in it. Otherwise your visitors are counted with this game's. If you remove it, also take out the sentence
+about GoatCounter in the menu, in the same file.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE): use it, change it and share it, as long as you keep the copyright notice.
+
+The car, sounds and music were made by others and keep their own licences:
+
+- The car is "V12 Goblin" by ollitei, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its credit must stay
+  visible. See [public/car/CREDITS.md](public/car/CREDITS.md).
+- The sounds and music are CC0, free for any use. See [public/sounds/CREDITS.md](public/sounds/CREDITS.md).
